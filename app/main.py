@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.config import settings
+from app.config import settings, validate_startup_config
 from app.core.errors import (
     AppException,
     ErrorEnvelope,
@@ -28,10 +28,13 @@ from app.routes.web import router as web_router
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application startup and shutdown hooks."""
-    setup_logging(settings.LOG_LEVEL)
+    setup_logging(settings.LOG_LEVEL, settings.LOG_FORMAT)
+    # Startup configuration validation (Week 2 requirement)
+    validate_startup_config(settings)
     logger.info(
         f"Starting {settings.APP_NAME} v{settings.APP_VERSION} "
-        f"[Environment: {settings.ENVIRONMENT}, MockMode: {settings.MOCK_MODE}]"
+        f"[Environment: {settings.ENVIRONMENT}, MockMode: {settings.MOCK_MODE}, "
+        f"MaxPayload: {settings.MAX_PAYLOAD_SIZE_BYTES}B]"
     )
     yield
     logger.info("Shutting down AI Voice Co-Pilot Backend.")
@@ -42,7 +45,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title=settings.APP_NAME,
         version=settings.APP_VERSION,
-        description="Foundation backend for Academia AI Voice Co-Pilot (Week 1)",
+        description="Foundation backend for Academia AI Voice Co-Pilot (Week 2)",
         docs_url="/docs",
         redoc_url="/redoc",
         openapi_url="/openapi.json",
@@ -58,7 +61,7 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
-    # 2. Correlation and Request ID Middleware
+    # 2. Correlation, Request ID and Payload Limit Middleware
     app.add_middleware(CorrelationMiddleware)
 
     # -------------------------------------------------------------
@@ -141,6 +144,7 @@ def create_app() -> FastAPI:
             405: "METHOD_NOT_ALLOWED",
             401: "UNAUTHORIZED",
             403: "FORBIDDEN",
+            413: "PAYLOAD_TOO_LARGE",
         }
         code = code_map.get(exc.status_code, "HTTP_ERROR")
         safe_msg = exc.detail if isinstance(exc.detail, str) else "HTTP request error occurred."
@@ -157,7 +161,6 @@ def create_app() -> FastAPI:
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(request: Request, exc: Exception):
         logger.error(f"Unhandled server exception: {exc}", exc_info=True)
-        # Never leak traceback or raw server exceptions to user
         return _build_error_response(
             req=request,
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

@@ -1,11 +1,15 @@
-"""Session Lifecycle and Mock Event Routes."""
+"""Session Lifecycle, Idempotent Commands, and Real-Time Event Streaming Routes."""
 
-from fastapi import APIRouter, Query, status
-from typing import Optional, List, Dict, Any
+import asyncio
+import json
+from typing import Optional, List, Dict, Any, AsyncGenerator
+from fastapi import APIRouter, Header, Query, Request, status
+from fastapi.responses import StreamingResponse
 
 from app.models.session import (
     SessionCreateRequest,
     SessionTransitionRequest,
+    LifecycleCommandRequest,
     SessionResponse,
     SessionListResponse,
     SessionState,
@@ -16,7 +20,7 @@ from app.models.events import (
 )
 from app.repositories.session_repo import session_repository
 
-router = APIRouter(prefix="/api/v1/sessions", tags=["Sessions & Mock Operations"])
+router = APIRouter(prefix="/api/v1/sessions", tags=["Sessions & Lifecycle Operations"])
 
 
 @router.post(
@@ -24,15 +28,20 @@ router = APIRouter(prefix="/api/v1/sessions", tags=["Sessions & Mock Operations"
     response_model=SessionResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Create New Session",
-    description="Initializes a new session in 'created' state with in-memory persistence.",
+    description="Initializes a new session in 'created' state with in-memory persistence and idempotency.",
 )
-async def create_session(request: SessionCreateRequest) -> SessionResponse:
-    record = await session_repository.create_session(
+async def create_session(
+    request: SessionCreateRequest,
+    x_idempotency_key: Optional[str] = Header(None, alias="X-Idempotency-Key"),
+) -> SessionResponse:
+    idempotency_key = request.idempotency_key or x_idempotency_key
+    record, is_idempotent = await session_repository.create_session(
         user_id=request.user_id,
         metadata=request.metadata,
         ttl_seconds=request.ttl_seconds,
+        idempotency_key=idempotency_key,
     )
-    return record.to_response()
+    return record.to_response(idempotent=is_idempotent)
 
 
 @router.get(
@@ -67,6 +76,69 @@ async def get_session(session_id: str) -> SessionResponse:
 
 
 @router.post(
+    "/{session_id}/pause",
+    response_model=SessionResponse,
+    summary="Pause Session (Idempotent)",
+    description="Idempotently pauses an active session. Repeated calls return the same paused state without error.",
+)
+async def pause_session(
+    session_id: str,
+    request: Optional[LifecycleCommandRequest] = None,
+    x_idempotency_key: Optional[str] = Header(None, alias="X-Idempotency-Key"),
+) -> SessionResponse:
+    reason = request.reason if request else None
+    key = (request.idempotency_key if request else None) or x_idempotency_key
+    record, is_idempotent = await session_repository.pause_session(
+        session_id=session_id,
+        reason=reason,
+        idempotency_key=key,
+    )
+    return record.to_response(idempotent=is_idempotent)
+
+
+@router.post(
+    "/{session_id}/resume",
+    response_model=SessionResponse,
+    summary="Resume Session (Idempotent)",
+    description="Idempotently resumes a paused session to active. Repeated calls return the same active state.",
+)
+async def resume_session(
+    session_id: str,
+    request: Optional[LifecycleCommandRequest] = None,
+    x_idempotency_key: Optional[str] = Header(None, alias="X-Idempotency-Key"),
+) -> SessionResponse:
+    reason = request.reason if request else None
+    key = (request.idempotency_key if request else None) or x_idempotency_key
+    record, is_idempotent = await session_repository.resume_session(
+        session_id=session_id,
+        reason=reason,
+        idempotency_key=key,
+    )
+    return record.to_response(idempotent=is_idempotent)
+
+
+@router.post(
+    "/{session_id}/stop",
+    response_model=SessionResponse,
+    summary="Stop Session (Idempotent)",
+    description="Idempotently stops a session. Repeated calls return the stopping or completed state safely.",
+)
+async def stop_session(
+    session_id: str,
+    request: Optional[LifecycleCommandRequest] = None,
+    x_idempotency_key: Optional[str] = Header(None, alias="X-Idempotency-Key"),
+) -> SessionResponse:
+    reason = request.reason if request else None
+    key = (request.idempotency_key if request else None) or x_idempotency_key
+    record, is_idempotent = await session_repository.stop_session(
+        session_id=session_id,
+        reason=reason,
+        idempotency_key=key,
+    )
+    return record.to_response(idempotent=is_idempotent)
+
+
+@router.post(
     "/{session_id}/transition",
     response_model=SessionResponse,
     summary="Transition Session State",
@@ -75,11 +147,14 @@ async def get_session(session_id: str) -> SessionResponse:
 async def transition_session(
     session_id: str,
     request: SessionTransitionRequest,
+    x_idempotency_key: Optional[str] = Header(None, alias="X-Idempotency-Key"),
 ) -> SessionResponse:
+    key = request.idempotency_key or x_idempotency_key
     record = await session_repository.transition_state(
         session_id=session_id,
         target_state=request.target_state,
         reason=request.reason,
+        idempotency_key=key,
     )
     return record.to_response()
 
@@ -89,7 +164,7 @@ async def transition_session(
     response_model=MockEventResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Trigger Mock Session Event",
-    description="Simulates a voice, screen context, or AI agent event within an active session.",
+    description="Simulates a voice, screen context, or AI agent event within an active session and broadcasts it to streams.",
 )
 async def create_mock_event(
     session_id: str,
@@ -112,6 +187,67 @@ async def create_mock_event(
 async def list_session_events(session_id: str) -> List[MockEventResponse]:
     record = await session_repository.get_session(session_id)
     return record.events
+
+
+@router.get(
+    "/{session_id}/events/stream",
+    summary="Server-Sent Events (SSE) Event Streaming Endpoint",
+    description="Streams session events in chronological order in real-time via Server-Sent Events (SSE).",
+    response_class=StreamingResponse,
+)
+async def stream_session_events(
+    session_id: str,
+    req: Request,
+    live: bool = Query(True, description="If true, keeps stream open for real-time events. If false, streams recorded events and terminates."),
+):
+    """Server-Sent Events (SSE) streaming endpoint."""
+    record = await session_repository.get_session(session_id)
+
+    async def event_generator() -> AsyncGenerator[str, None]:
+        queue = session_repository.subscribe_events(session_id)
+        try:
+            # 1. Stream all past historical events first in chronological order
+            for past_event in record.events:
+                event_dict = {
+                    "event_id": past_event.event_id,
+                    "session_id": past_event.session_id,
+                    "event_type": past_event.event_type,
+                    "payload": past_event.payload,
+                    "timestamp": past_event.timestamp.isoformat(),
+                }
+                yield f"event: session_event\ndata: {json.dumps(event_dict)}\n\n"
+
+            if not live:
+                return
+
+            # 2. Stream incoming live events as they occur
+            while True:
+                if await req.is_disconnected():
+                    break
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=2.0)
+                    event_dict = {
+                        "event_id": event.event_id,
+                        "session_id": event.session_id,
+                        "event_type": event.event_type,
+                        "payload": event.payload,
+                        "timestamp": event.timestamp.isoformat(),
+                    }
+                    yield f"event: session_event\ndata: {json.dumps(event_dict)}\n\n"
+                except asyncio.TimeoutError:
+                    yield ": ping\n\n"
+        finally:
+            session_repository.unsubscribe_events(session_id, queue)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.get(

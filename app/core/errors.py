@@ -125,3 +125,18 @@ class BadRequestError(AppException):
             retryable=False,
             details=details,
         )
+
+
+class PayloadTooLargeError(AppException):
+    """Raised when incoming request payload exceeds configured byte limit."""
+    def __init__(self, max_bytes: int, received_bytes: int):
+        super().__init__(
+            message_safe_for_user=f"Request payload of {received_bytes} bytes exceeds the maximum allowed limit of {max_bytes} bytes.",
+            code="PAYLOAD_TOO_LARGE",
+            status_code=413,
+            retryable=False,
+            details={
+                "max_allowed_bytes": max_bytes,
+                "received_bytes": received_bytes,
+            },
+        )

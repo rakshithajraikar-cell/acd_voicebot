@@ -1,23 +1,23 @@
-# AI Voice Co-Pilot — Backend & Sessions (W5 Week 1)
+# AI Voice Co-Pilot — Backend & Sessions (W5 Week 1 & Week 2)
 
-> **Foundation of the Backend**: App Skeleton, Health/Readiness Probes, Typed Error Envelope, Request & Correlation-ID Middleware, Session State Machine with In-Memory Repository, Mock Session Route, and One-Command Launcher.
+> **Complete Backend & Session Service**: Full Lifecycle Management, Idempotent Commands, Real-Time Event Streaming (SSE), Request & Payload Limit Validation, Startup Configuration Checks, and Structured Logging with Sensitive Data Masking.
 
-[![Tests](https://img.shields.io/badge/tests-22%20passed-brightgreen.svg)](#running-automated-tests)
-[![Mock Mode](https://img.shields.io/badge/mock%20mode-active%20by%20default-blue.svg)](#one-command-mock-launcher)
+[![Tests](https://img.shields.io/badge/tests-37%20passed-brightgreen.svg)](#running-automated-tests)
+[![Mock Mode](https://img.shields.io/badge/mock%20mode-safe%20default-blue.svg)](#startup-configuration-checks)
+[![Streaming](https://img.shields.io/badge/streaming-SSE%20%2F%20text--event--stream-purple.svg)](#event-streaming-sse)
 [![FastAPI](https://img.shields.io/badge/FastAPI-1.0-009688.svg?logo=fastapi)](https://fastapi.tiangolo.com)
-[![Branch](https://img.shields.io/badge/branch-feature%2Fw5--backend--sessions--week1-orange.svg)](#git-workflow)
+[![Branch](https://img.shields.io/badge/branch-RADHIKA--BACKEND-orange.svg)](#git-workflow)
 
 ---
 
-## 1. Overview & Architecture
+## 1. Overview & Architecture (Week 2 Evolution)
 
-The **AI Voice Co-Pilot** backend acts as the central API gateway, session orchestrator, and data coordination layer for the 8-team architecture (Voice, Vision, Multimodal AI, Agentic AI, Desktop, UI/UX, Backend, QA/DevOps).
-
-### Architecture Alignment
-- **API-First & Model-Agnostic**: Clean REST contracts with strict JSON schemas.
-- **Fail-Safe & Observable**: Every request and log trace is stamped with `X-Request-ID` and `X-Correlation-ID`.
-- **Privacy-First**: Sensitive credentials, passwords, and tokens are automatically redacted via the Typed Error Envelope.
-- **Default Mock Mode**: Zero external dependencies or paid API keys required for development and testing.
+Week 2 evolves the Week 1 backend skeleton into a real, production-ready session service:
+- **Full Lifecycle & Idempotency**: Explicit endpoints for `pause`, `resume`, and `stop`. Repeating any command gives the same safe result without throwing illegal transition errors.
+- **Real-Time Event Streaming**: Server-Sent Events (SSE) at `GET /api/v1/sessions/{session_id}/events/stream` streaming events in chronological order with keepalive heartbeats.
+- **Payload Limits & Validation**: Rejects oversized payloads exceeding 1MB (configurable) with 413 `PAYLOAD_TOO_LARGE` typed envelopes and stamps correlation IDs.
+- **Startup Configuration Validation**: Verifies environment variables and port sanity at boot time. Safe mock mode is the default; disables without API keys fail with clear errors.
+- **Structured & Sanitized Logging**: Automatically redacts passwords, tokens, API keys (`Bearer ...`, `token=...`) and binds `[req:...]` and `[corr:...]` to every log record.
 
 ```
                       +-----------------------------+
@@ -25,15 +25,16 @@ The **AI Voice Co-Pilot** backend acts as the central API gateway, session orche
                       |   Client Applications       |
                       +--------------+--------------+
                                      |
-                          HTTP / REST API Requests
+                          HTTP / SSE Requests
                                      |
                                      v
                  +----------------------------------------+
-                 |    CorrelationMiddleware               |
+                 |    Correlation & Limit Middleware      |
                  |  - Injects/extracts X-Request-ID       |
                  |  - Injects/extracts X-Correlation-ID   |
-                 |  - Measures X-Response-Time-Ms         |
+                 |  - Enforces MAX_PAYLOAD_SIZE_BYTES     |
                  |  - Injects context into logging        |
+                 |  - Sanitizes sensitive credentials     |
                  +-------------------+--------------------+
                                      |
                                      v
@@ -45,30 +46,30 @@ The **AI Voice Co-Pilot** backend acts as the central API gateway, session orche
 |  | /health, /ready     |   |    /api/v1/sessions     |   |  / & /dashboard |  |
 |  +---------------------+   +------------+------------+   +-----------------+  |
 |                                         |                                     |
+|                    +--------------------+--------------------+                |
+|                    |                    |                    |                |
+|                    v                    v                    v                |
+|           [Lifecycle Commands]   [Event Streaming]   [Idempotency]            |
+|           /pause, /resume, /stop    /events/stream   Idempotency-Key          |
+|                    |                    |                    |                |
+|                    +--------------------+--------------------+                |
+|                                         |                                     |
 |                                         v                                     |
 |                            +-------------------------+                        |
 |                            | InMemorySessionRepo     |                        |
 |                            | - Thread-safe lock      |                        |
-|                            | - Enforced transitions  |                        |
+|                            | - Idempotency cache     |                        |
+|                            | - SSE Queue Subscribers |                        |
 |                            | - Expiration (TTL)      |                        |
-|                            | - Mock event history    |                        |
 |                            +-------------------------+                        |
 +-------------------------------------------------------------------------------+
-                                     |
-                             Exception Handler
-                                     v
-                         +-----------------------+
-                         |  Typed Error Envelope |
-                         |  (details_redacted,   |
-                         |  correlation_id, etc) |
-                         +-----------------------+
 ```
 
 ---
 
-## 2. Session State Machine
+## 2. Session Lifecycle & Idempotency Rules
 
-The session lifecycle enforces strict, deterministic state transitions:
+### Legal State Transitions
 
 ```
                   +---------+
@@ -79,8 +80,8 @@ The session lifecycle enforces strict, deterministic state transitions:
     +------------> +--------+ ------------> +----------+
     |              | active |               | stopping |
     |              +----+---+               +----+-----+
-    |                   |                        |
-    | resume            | pause                  v
+    | resume            | pause                  |
+    | (idempotent)      | (idempotent)           v
     |                   v                   +-----------+
     +------------  +--------+               | completed | (terminal)
                    | paused |               +-----------+
@@ -96,121 +97,131 @@ The session lifecycle enforces strict, deterministic state transitions:
                    +---------+
 ```
 
-### Transition Table
+### Idempotency Matrix
 
-| Current State | Allowed Target States | Terminal? | Notes |
-|:---|:---|:---:|:---|
-| `created` | `active`, `failed`, `expired` | No | Initial session state upon `POST /api/v1/sessions` |
-| `active` | `paused`, `stopping`, `failed`, `expired` | No | Ready to process user voice/screen events |
-| `paused` | `active`, `stopping`, `failed`, `expired` | No | Temporarily paused by user |
-| `stopping` | `completed`, `failed` | No | Gracefully shutting down agent/tool actions |
-| `completed` | *None* | **Yes** | Session finished normally |
-| `failed` | *None* | **Yes** | Session failed due to unrecoverable error |
-| `expired` | *None* | **Yes** | Session reached TTL expiration limit |
+| Endpoint | Current State | Outcome | `command_idempotent` |
+|:---|:---|:---|:---:|
+| `POST .../pause` | `active` | Transitions to `paused` | `false` |
+| `POST .../pause` | `paused` | **Replays `paused` safely** | **`true`** |
+| `POST .../resume` | `paused` | Transitions to `active` | `false` |
+| `POST .../resume` | `active` | **Replays `active` safely** | **`true`** |
+| `POST .../stop` | `active` / `paused` | Transitions to `stopping` | `false` |
+| `POST .../stop` | `stopping` | **Replays `stopping` safely** | **`true`** |
+| Any command | `completed` / `failed` / `expired` | **Rejected with 400 Typed Error** | N/A |
 
 ---
 
-## 3. Typed Error Envelope
+## 3. Real-Time Event Streaming (SSE)
 
-Whenever an error occurs (validation error, invalid transition, missing session, or internal server error), the API returns a standardized, typed error envelope exposing **no sensitive information**:
+Clients subscribe to real-time events via standard Server-Sent Events:
 
-```json
-{
-  "error": {
-    "code": "INVALID_STATE_TRANSITION",
-    "message": "Invalid session state transition from 'created' to 'completed'.",
-    "message_safe_for_user": "Invalid session state transition from 'created' to 'completed'.",
-    "retryable": false,
-    "correlation_id": "corr-84a5ae2f6654",
-    "request_id": "req-fe89acdb3fc4",
-    "details_redacted": {
-      "session_id": "session-e2898729344c",
-      "current_state": "created",
-      "target_state": "completed"
-    }
-  }
-}
+```http
+GET /api/v1/sessions/{session_id}/events/stream HTTP/1.1
+Accept: text/event-stream
 ```
 
+### Stream Payload Format
+```text
+event: session_event
+data: {
+  "event_id": "evt-7a91bf20",
+  "session_id": "session-597ab4062337",
+  "event_type": "voice_input",
+  "payload": {
+    "transcript": "Explain how session streaming works"
+  },
+  "timestamp": "2026-11-29T11:45:00.000Z"
+}
+
+: ping
+```
+- Existing recorded events stream in exact **chronological order** first.
+- New events broadcast in real-time as they are posted.
+- Heartbeat `: ping` sent every 2 seconds to keep connections active.
+
 ---
 
-## 4. One-Command Mock Launcher
+## 4. One-Command Mock Launcher & Live Web Console
 
-### Option A: Direct Python (Cross-platform)
+### Start the Application
 ```bash
 python run.py
 ```
+*(Or run `scripts\launch.bat` on Windows)*
 
-### Option B: Windows Script
-```cmd
-scripts\launch.bat
-```
-or via PowerShell:
-```powershell
-.\scripts\launch.ps1
-```
-
-Once started:
-- **Interactive Web Health Dashboard**: [http://localhost:8000/](http://localhost:8000/)
-- **Swagger Interactive API Documentation**: [http://localhost:8000/docs](http://localhost:8000/docs)
-- **ReDoc Documentation**: [http://localhost:8000/redoc](http://localhost:8000/redoc)
-- **Health Check JSON**: [http://localhost:8000/health](http://localhost:8000/health)
-- **Readiness Check JSON**: [http://localhost:8000/ready](http://localhost:8000/ready)
+### Open the Browser Dashboard
+Visit: **[http://localhost:8000/](http://localhost:8000/)**
+- 🟢 **HEALTH CHECK: PASSED**
+- 🔵 **MOCK MODE: ACTIVE**
+- 🟣 **SSE: STREAMING LIVE**
+- Interactive session console testing `create`, `resume`, `pause`, `stop`, `mock voice events`, and `oversized payload limits` live!
 
 ---
 
 ## 5. Running Automated Tests
 
-Run the full pytest suite with 100% pass rate:
+Run the complete 37-test suite:
 
 ```bash
 python -m pytest
 ```
 
-### Test Coverage Highlights (22 Tests)
-- `tests/test_health.py`: Verifies `/health`, `/ready`, boundary failure simulation (`503`), and Web Dashboard.
-- `tests/test_middleware.py`: Verifies `X-Request-ID`, `X-Correlation-ID`, and `X-Response-Time-Ms` generation and echoing.
-- `tests/test_errors.py`: Tests the Typed Error Envelope, 404, 422 validation, and recursive data redaction.
-- `tests/test_sessions.py`: Tests full lifecycle (`created -> active -> paused -> active -> stopping -> completed`), invalid state transitions, terminal state enforcement, and TTL expiration.
-- `tests/test_mock_events.py`: Tests mock voice events, screen context simulation, and event audit history.
+### Passing Output (37/37 Tests):
+```text
+============================= test session starts =============================
+collected 37 items
+
+tests/test_errors.py::test_typed_error_envelope_structure PASSED         [  2%]
+tests/test_errors.py::test_validation_error_typed_envelope PASSED        [  5%]
+tests/test_errors.py::test_redact_sensitive_data_helper PASSED           [  8%]
+tests/test_errors.py::test_404_not_found_envelope PASSED                 [ 10%]
+tests/test_health.py::test_health_check_endpoint PASSED                  [ 13%]
+tests/test_health.py::test_api_v1_health_alias PASSED                    [ 16%]
+tests/test_health.py::test_readiness_check_endpoint PASSED               [ 18%]
+tests/test_health.py::test_readiness_simulated_failure PASSED            [ 21%]
+tests/test_health.py::test_web_dashboard_health_page PASSED              [ 24%]
+tests/test_middleware.py::test_middleware_auto_generates_ids PASSED      [ 27%]
+tests/test_middleware.py::test_middleware_propagates_incoming_correlation_id PASSED [ 29%]
+tests/test_middleware.py::test_middleware_headers_on_error_responses PASSED [ 32%]
+tests/test_mock_events.py::test_session_mock_event_flow PASSED           [ 35%]
+tests/test_mock_events.py::test_mock_event_on_non_existent_session PASSED [ 37%]
+tests/test_mock_events.py::test_mock_event_on_terminated_session PASSED  [ 40%]
+tests/test_sessions.py::test_session_creation PASSED                     [ 43%]
+tests/test_sessions.py::test_valid_session_lifecycle_transitions PASSED  [ 45%]
+tests/test_sessions.py::test_invalid_state_transition_rejected PASSED    [ 48%]
+tests/test_sessions.py::test_terminal_state_transition_prevention PASSED [ 51%]
+tests/test_sessions.py::test_session_ttl_expiration PASSED               [ 54%]
+tests/test_sessions.py::test_list_sessions_and_filter PASSED             [ 56%]
+tests/test_sessions.py::test_transition_history_audit PASSED             [ 59%]
+tests/test_week2_lifecycle.py::test_session_lifecycle_pause_and_resume PASSED [ 62%]
+tests/test_week2_lifecycle.py::test_idempotent_pause_command PASSED      [ 64%]
+tests/test_week2_lifecycle.py::test_idempotent_resume_command PASSED     [ 67%]
+tests/test_week2_lifecycle.py::test_idempotent_stop_command PASSED       [ 70%]
+tests/test_week2_lifecycle.py::test_idempotency_key_header_support PASSED [ 72%]
+tests/test_week2_lifecycle.py::test_illegal_lifecycle_transitions_return_typed_error PASSED [ 75%]
+tests/test_week2_streaming.py::test_event_streaming_chronological_order PASSED [ 78%]
+tests/test_week2_streaming.py::test_streaming_non_existent_session PASSED [ 81%]
+tests/test_week2_validation_limits.py::test_payload_limit_enforcement PASSED [ 83%]
+tests/test_week2_validation_limits.py::test_malformed_request_validation PASSED [ 86%]
+tests/test_week2_validation_limits.py::test_startup_config_validation_success PASSED [ 89%]
+tests/test_week2_validation_limits.py::test_startup_config_validation_failure_on_missing_api_key PASSED [ 91%]
+tests/test_week2_validation_limits.py::test_startup_config_validation_invalid_port PASSED [ 94%]
+tests/test_week2_validation_limits.py::test_sensitive_log_message_sanitization PASSED [ 97%]
+tests/test_week2_validation_limits.py::test_structured_json_formatter PASSED [100%]
+
+============================= 37 passed in 2.04s ==============================
+```
 
 ---
 
-## 6. Day 7 Demonstration Guide
+## 6. Acceptance Criteria Checklist (Week 2)
 
-Follow this sequence to demonstrate Week 1 deliverables:
-
-### Step 1: Launch Backend
-```bash
-python run.py
-```
-
-### Step 2: Open Web Browser
-Navigate to:
-```
-http://localhost:8000/
-```
-Verify the live green indicator: **HEALTH CHECK: PASSED** and **MOCK MODE: ACTIVE**.
-
-### Step 3: Demonstrate Session Lifecycle via CLI or Web Console
-1. **Create Session**: Click **"1. Create Session"** or run:
-   ```bash
-   curl -X POST http://localhost:8000/api/v1/sessions -H "Content-Type: application/json" -d "{\"user_id\": \"demo-student\"}"
-   ```
-2. **Transition to Active**: Click **"2. Activate"** or run:
-   ```bash
-   curl -X POST http://localhost:8000/api/v1/sessions/<SESSION_ID>/transition -H "Content-Type: application/json" -d "{\"target_state\": \"active\"}"
-   ```
-3. **Trigger Mock Voice Event**: Click **"3. Send Mock Voice Event"** or run:
-   ```bash
-   curl -X POST http://localhost:8000/api/v1/sessions/<SESSION_ID>/mock-event -H "Content-Type: application/json" -d "{\"event_type\": \"voice_input\", \"payload\": {\"message\": \"Explain this code error\"}}"
-   ```
-4. **Demonstrate Invalid Transition Protection**: Click **"Complete"** while in active state. The console immediately renders the typed error envelope rejecting the transition (`active -> completed` is illegal without `stopping`).
-
----
-
-## 7. Git Workflow & Acceptance Verification
-
-All work is developed on a feature branch without direct pushes to main:
-- **Feature Branch**: `feature/w5-backend-sessions-week1`
-- **Zero Secrets**: No tokens, API keys, personal recordings, or sensitive data committed.
+| Acceptance Criteria | Status | Verification Reference |
+|:---|:---:|:---|
+| **All lifecycle transitions work; illegal return typed error** | ✅ **Passed** | [app/repositories/session_repo.py](file:///d:/INTERNSHIP%20BACKEND/app/repositories/session_repo.py) |
+| **Repeating same command gives same result (idempotent)** | ✅ **Passed** | Verified in `tests/test_week2_lifecycle.py` |
+| **Events stream in order (SSE)** | ✅ **Passed** | `/api/v1/sessions/{id}/events/stream` verified in `tests/test_week2_streaming.py` |
+| **Oversized / malformed requests rejected with correlation IDs** | ✅ **Passed** | `PayloadLimitMiddleware` (413 & 422) in `tests/test_week2_validation_limits.py` |
+| **Invalid config fails at startup; mock mode is safe default** | ✅ **Passed** | `validate_startup_config` in [app/config.py](file:///d:/INTERNSHIP%20BACKEND/app/config.py) |
+| **Structured logs carry correlation IDs & redact sensitive payloads** | ✅ **Passed** | `StructuredJsonFormatter` & `sanitize_log_message` in [app/core/logging.py](file:///d:/INTERNSHIP%20BACKEND/app/core/logging.py) |
+| **API tests pass; no duplicate schemas** | ✅ **Passed** | 37/37 tests pass, schemas cleanly reused from Week 1 |
