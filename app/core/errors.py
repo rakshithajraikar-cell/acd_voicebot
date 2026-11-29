@@ -1,0 +1,127 @@
+"""Typed Error Envelope and Domain Exceptions.
+
+Conforms to W5 specifications:
+Fields: code, message_safe_for_user, retryable, correlation_id, details_redacted
+Also includes message and request_id for API Spec contract compatibility.
+"""
+
+from typing import Any, Dict, Optional
+from pydantic import BaseModel, Field
+
+
+SENSITIVE_KEYS = {
+    "password", "secret", "token", "access_token", "api_key", "apikey",
+    "authorization", "auth", "private_key", "cookie", "ssn", "credentials"
+}
+
+
+def redact_sensitive_data(data: Any) -> Any:
+    """Recursively redacts sensitive values such as tokens, passwords, and keys."""
+    if isinstance(data, dict):
+        redacted = {}
+        for k, v in data.items():
+            if any(sensitive in k.lower() for sensitive in SENSITIVE_KEYS):
+                redacted[k] = "[REDACTED]"
+            else:
+                redacted[k] = redact_sensitive_data(v)
+        return redacted
+    elif isinstance(data, list):
+        return [redact_sensitive_data(item) for item in data]
+    return data
+
+
+class ErrorBody(BaseModel):
+    """Inner error payload containing typed error metadata."""
+    code: str = Field(..., description="Machine-readable error code")
+    message: str = Field(..., description="Brief error description for API contract")
+    message_safe_for_user: str = Field(..., description="Human-friendly message safe for end users")
+    retryable: bool = Field(default=False, description="Whether the client can safely retry this operation")
+    correlation_id: str = Field(..., description="Correlation ID tracking the end-to-end operation")
+    request_id: Optional[str] = Field(default=None, description="Request ID tracking this specific HTTP request")
+    details_redacted: Dict[str, Any] = Field(
+        default_factory=dict,
+        description="Sanitized non-sensitive contextual error details"
+    )
+
+
+class ErrorEnvelope(BaseModel):
+    """Top-level typed error response envelope."""
+    error: ErrorBody
+
+
+class AppException(Exception):
+    """Base application exception for handled domain errors."""
+
+    def __init__(
+        self,
+        message_safe_for_user: str,
+        code: str = "INTERNAL_ERROR",
+        status_code: int = 500,
+        retryable: bool = False,
+        details: Optional[Dict[str, Any]] = None,
+    ):
+        super().__init__(message_safe_for_user)
+        self.message_safe_for_user = message_safe_for_user
+        self.code = code
+        self.status_code = status_code
+        self.retryable = retryable
+        self.details = redact_sensitive_data(details or {})
+
+
+class NotFoundError(AppException):
+    def __init__(self, message_safe_for_user: str, details: Optional[Dict[str, Any]] = None):
+        super().__init__(
+            message_safe_for_user=message_safe_for_user,
+            code="RESOURCE_NOT_FOUND",
+            status_code=404,
+            retryable=False,
+            details=details,
+        )
+
+
+class SessionNotFoundError(AppException):
+    def __init__(self, session_id: str):
+        super().__init__(
+            message_safe_for_user=f"Session '{session_id}' not found.",
+            code="SESSION_NOT_FOUND",
+            status_code=404,
+            retryable=False,
+            details={"session_id": session_id},
+        )
+
+
+class InvalidStateTransitionError(AppException):
+    def __init__(self, current_state: str, target_state: str, session_id: str):
+        super().__init__(
+            message_safe_for_user=f"Invalid session state transition from '{current_state}' to '{target_state}'.",
+            code="INVALID_STATE_TRANSITION",
+            status_code=400,
+            retryable=False,
+            details={
+                "session_id": session_id,
+                "current_state": current_state,
+                "target_state": target_state,
+            },
+        )
+
+
+class SessionExpiredError(AppException):
+    def __init__(self, session_id: str):
+        super().__init__(
+            message_safe_for_user=f"Session '{session_id}' has expired.",
+            code="SESSION_EXPIRED",
+            status_code=410,
+            retryable=False,
+            details={"session_id": session_id},
+        )
+
+
+class BadRequestError(AppException):
+    def __init__(self, message_safe_for_user: str, details: Optional[Dict[str, Any]] = None):
+        super().__init__(
+            message_safe_for_user=message_safe_for_user,
+            code="INVALID_REQUEST",
+            status_code=400,
+            retryable=False,
+            details=details,
+        )
