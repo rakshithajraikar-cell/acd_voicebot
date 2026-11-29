@@ -23,6 +23,7 @@ from app.core.middleware import (
 from app.routes.health import router as health_router
 from app.routes.sessions import router as session_router
 from app.routes.web import router as web_router
+from app.routes.mock_gateway import router as mock_gateway_router
 
 
 @asynccontextmanager
@@ -175,6 +176,7 @@ def create_app() -> FastAPI:
     app.include_router(web_router)
     app.include_router(health_router)
     app.include_router(session_router)
+    app.include_router(mock_gateway_router)
 
     return app
 
