@@ -1,20 +1,26 @@
 import { useRef, useState } from 'react';
-import { CheckCircle2, CircleAlert, CircleX, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, CircleAlert, CircleX } from 'lucide-react';
 
-type ToolDecision = 'pending' | 'approved' | 'denied' | null;
+type ToolDecision = 'pending' | 'approved' | 'rejected' | null;
 
 const decisionCopy: Record<Exclude<ToolDecision, null>, string> = {
-  pending: 'Awaiting your decision.',
-  approved: 'Approved in mock mode. No tool was executed.',
-  denied: 'Denied in mock mode. No tool was executed.',
+  pending: 'Awaiting your choice in this simulation. Simulated, not real backend enforcement.',
+  approved:
+    'Approval simulated, not real backend enforcement. No decision was sent; no tool was executed.',
+  rejected:
+    'Rejection simulated, not real backend enforcement. No decision was sent; no tool was executed.',
 };
 
 export function ToolApprovalDemo() {
   const [decision, setDecision] = useState<ToolDecision>(null);
+  const [announcement, setAnnouncement] = useState('');
   const requestButtonRef = useRef<HTMLButtonElement>(null);
 
   function decide(nextDecision: Exclude<ToolDecision, null>) {
     setDecision(nextDecision);
+    setAnnouncement(
+      `Local approval preview choice recorded: ${nextDecision}. Simulated, not real backend enforcement. No decision was sent; no tool was executed.`,
+    );
     requestButtonRef.current?.focus();
   }
 
@@ -22,36 +28,47 @@ export function ToolApprovalDemo() {
     <section className="panel tool-approval-panel" aria-labelledby="tool-approval-heading">
       <div className="panel-heading">
         <div>
-          <p className="eyebrow">LOCAL DEMO</p>
-          <h2 id="tool-approval-heading">Tool approval</h2>
+          <p className="eyebrow">MOCK PREVIEW · NO BACKEND ENFORCEMENT</p>
+          <h2 id="tool-approval-heading">Tool approval preview</h2>
         </div>
-        <span className="api-shield" aria-hidden="true">
-          <ShieldCheck size={16} />
+        <span className="approval-preview-warning" aria-hidden="true">
+          <CircleAlert size={16} />
         </span>
       </div>
       <p className="panel-description">
-        Approval flow preview only. This does not connect to or execute a tool.
+        Simulated, not real backend enforcement. This local preview sends no decision and cannot
+        execute a tool.
       </p>
       <button
         ref={requestButtonRef}
         className="button button-outline"
         type="button"
-        aria-label="Trigger mock tool call"
+        aria-label="Open mock approval preview"
         onClick={() => {
           if (decision !== 'pending') {
             setDecision('pending');
+            setAnnouncement(
+              'Local approval preview opened. Simulated, not real backend enforcement.',
+            );
           }
         }}
       >
-        Trigger mock tool call
+        Open mock approval preview
       </button>
+      <div
+        className="visually-hidden"
+        role="status"
+        aria-label="Approval preview announcements"
+        aria-live="polite"
+        aria-atomic="true"
+      >
+        {announcement}
+      </div>
       {decision && (
         <div
           className={`tool-approval-request tool-approval-${decision}`}
-          role={decision === 'pending' ? 'group' : 'status'}
-          aria-label={decision === 'pending' ? 'Tool approval request' : 'Tool approval result'}
-          aria-live={decision === 'pending' ? undefined : 'polite'}
-          aria-atomic="true"
+          role="group"
+          aria-label={decision === 'pending' ? 'Mock approval preview' : 'Mock approval result'}
         >
           <p>
             <strong>Mock request:</strong> Draft a meeting agenda
@@ -59,7 +76,7 @@ export function ToolApprovalDemo() {
           <p className="tool-approval-decision">
             {decision === 'approved' ? (
               <CheckCircle2 size={15} aria-hidden="true" />
-            ) : decision === 'denied' ? (
+            ) : decision === 'rejected' ? (
               <CircleX size={15} aria-hidden="true" />
             ) : (
               <CircleAlert size={15} aria-hidden="true" />
@@ -73,14 +90,14 @@ export function ToolApprovalDemo() {
                 type="button"
                 onClick={() => decide('approved')}
               >
-                Approve
+                Simulate approve
               </button>
               <button
                 className="button button-danger"
                 type="button"
-                onClick={() => decide('denied')}
+                onClick={() => decide('rejected')}
               >
-                Deny
+                Simulate reject
               </button>
             </div>
           )}

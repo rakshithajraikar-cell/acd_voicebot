@@ -58,9 +58,7 @@ describe('TranscriptTimeline', () => {
     render(<TranscriptTimeline events={[]} />);
 
     expect(screen.getByRole('status')).toHaveTextContent('No transcript yet');
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'Start a session to see events here, or explore the sample conversation.',
-    );
+    expect(screen.getByRole('status')).toHaveTextContent('Start a session to see events here.');
     expect(
       screen.queryByRole('region', { name: 'Conversation transcript' }),
     ).not.toBeInTheDocument();
@@ -285,10 +283,10 @@ describe('TranscriptTimeline', () => {
 
     const region = screen.getByRole('region', { name: 'Conversation transcript' });
     const [revisedRow, plainRow] = within(region).getAllByRole('listitem');
-    expect(within(revisedRow).getByText('Mock demo confidence: 92%')).toBeInTheDocument();
-    expect(within(revisedRow).getByLabelText('Mock demo confidence: 92%')).toBeInTheDocument();
+    expect(within(revisedRow).getByText('Confidence: 92%')).toBeInTheDocument();
+    expect(within(revisedRow).getByLabelText('Confidence: 92%')).toBeInTheDocument();
     expect(within(revisedRow).getByText('Revised')).toBeInTheDocument();
-    expect(within(plainRow).queryByText(/Mock demo confidence:/)).not.toBeInTheDocument();
+    expect(within(plainRow).queryByText(/Confidence:/)).not.toBeInTheDocument();
     expect(within(plainRow).queryByText('Revised')).not.toBeInTheDocument();
   });
 
@@ -327,7 +325,7 @@ describe('TranscriptTimeline', () => {
     const region = screen.getByRole('region', { name: 'Conversation transcript' });
     const row = within(region).getByRole('listitem');
     const expectOneConfidence = () => {
-      expect(within(row).getAllByText('Mock demo confidence: 94%')).toHaveLength(1);
+      expect(within(row).getAllByText('Confidence: 94%')).toHaveLength(1);
       expect(within(region).getAllByRole('listitem')).toHaveLength(1);
     };
     expectOneConfidence();
@@ -347,17 +345,17 @@ describe('TranscriptTimeline', () => {
   it('shows only confidence values explicitly supplied by the mock transcript fixture', () => {
     render(<TranscriptTimeline events={transcriptFixture} />);
     const region = screen.getByRole('region', { name: 'Conversation transcript' });
-    const confidenceLabels = within(region).getAllByText(/Mock demo confidence:/);
+    const confidenceLabels = within(region).getAllByText(/Confidence:/);
 
     expect(confidenceLabels.map((label) => label.textContent)).toEqual([
-      'Mock demo confidence: 94%',
-      'Mock demo confidence: 88%',
-      'Mock demo confidence: 91%',
+      'Confidence: 94%',
+      'Confidence: 88%',
+      'Confidence: 91%',
     ]);
     expect(within(region).getAllByRole('listitem')).toHaveLength(transcriptFixture.length);
     within(region)
       .getAllByRole('listitem')
-      .filter((item) => !item.textContent?.includes('Mock demo confidence:'))
+      .filter((item) => !item.textContent?.includes('Confidence:'))
       .forEach((item) => expect(within(item).queryByText(/confidence/i)).not.toBeInTheDocument());
   });
 });

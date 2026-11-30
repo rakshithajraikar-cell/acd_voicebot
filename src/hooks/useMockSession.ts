@@ -13,16 +13,19 @@ import {
 } from '../services/mockCaptureService';
 import { createMockSessionService } from '../services/sessionService';
 import type { SessionServiceError, SessionServiceResult } from '../services/sessionService';
+import type { ApiClient } from '../api/client';
 import { useNetworkStatus } from './useNetworkStatus';
 
 export type SessionRequestState = 'idle' | 'loading' | 'success' | 'error';
 export type SessionLoadingAction = 'create' | 'start' | 'end' | null;
+type RemoteSessionLifecycle = Pick<ApiClient, 'createSession' | 'startSession' | 'endSession'>;
 
 /**
  * Owns session service state and lifecycle actions for the UI.
  */
 export function useMockSession(
   initialSession: Session | null = createSessionModel('session-demo', 'Product design review'),
+  remoteLifecycle?: RemoteSessionLifecycle,
 ) {
   const [service] = useState(() => createMockSessionService({ initialSession }));
   const [session, setSession] = useState<Session | null>(service.initialSession);
@@ -76,15 +79,26 @@ export function useMockSession(
     }
   }
 
-  async function createSession(): Promise<SessionServiceResult<Session> | null> {
+  async function createSession(
+    id: string = globalThis.crypto.randomUUID(),
+    title = 'Untitled session',
+  ): Promise<SessionServiceResult<Session> | null> {
     const createdAt = new Date();
-    const id = globalThis.crypto.randomUUID();
-    const optimisticSession = createSessionModel(id, 'Untitled session', createdAt);
-    return perform(
-      'create',
-      () => service.createSession(optimisticSession.title, id, createdAt),
-      optimisticSession,
-    );
+    const optimisticSession = createSessionModel(id, title, createdAt);
+    const createOperation = async () => {
+      if (!remoteLifecycle) return service.createSession(title, id, createdAt);
+      try {
+        const backendSession = await remoteLifecycle.createSession({ title });
+        return service.createSession(
+          backendSession.title,
+          backendSession.id,
+          new Date(backendSession.createdAt),
+        );
+      } catch (error) {
+        return backendError(error);
+      }
+    };
+    return perform('create', createOperation, optimisticSession);
   }
 
   async function startSession(): Promise<SessionServiceResult<Session> | null> {
@@ -103,7 +117,15 @@ export function useMockSession(
       session.status === 'ready'
         ? await perform(
             'start',
-            () => service.startSession(session.id),
+            async () => {
+              if (!remoteLifecycle) return service.startSession(session.id);
+              try {
+                await remoteLifecycle.startSession({ session_id: session.id });
+                return service.startSession(session.id);
+              } catch (error) {
+                return backendError(error);
+              }
+            },
             startSessionModel(session, new Date()),
           )
         : { ok: true as const, data: session };
@@ -143,7 +165,19 @@ export function useMockSession(
     const currentSession =
       captureSessionRef.current?.id === session.id ? captureSessionRef.current : session;
     const optimisticSession = endSessionModel(currentSession, endedAt);
-    return perform('end', () => service.endSession(session.id, endedAt), optimisticSession);
+    return perform(
+      'end',
+      async () => {
+        if (!remoteLifecycle) return service.endSession(session.id, endedAt);
+        try {
+          await remoteLifecycle.endSession({ session_id: session.id });
+          return service.endSession(session.id, endedAt);
+        } catch (error) {
+          return backendError(error);
+        }
+      },
+      optimisticSession,
+    );
   }
 
   function renameSession(title: string): SessionServiceResult<Session> {
@@ -245,6 +279,19 @@ export function useMockSession(
   function updateCaptureActionResult(result: CaptureActionResult): CaptureActionResult {
     setCaptureError(result.ok ? null : result.message);
     return result;
+  }
+
+  function backendError(error: unknown): SessionServiceResult<Session> {
+    return {
+      ok: false,
+      error: {
+        code: 'backend-error',
+        message:
+          error instanceof Error && error.message.trim()
+            ? error.message
+            : 'The backend session request failed. Please try again.',
+      },
+    };
   }
 
   function pauseCapture(): CaptureActionResult {

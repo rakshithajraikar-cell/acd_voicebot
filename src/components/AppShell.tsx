@@ -9,6 +9,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type { NetworkStatus } from '../services/sessionService';
+import type { ApiClientConfiguration } from '../api/client';
 
 type AppShellProps = {
   children: ReactNode;
@@ -16,6 +17,7 @@ type AppShellProps = {
   isSessionLoading: boolean;
   isCreatingSession: boolean;
   networkStatus: NetworkStatus;
+  mode: ApiClientConfiguration['mode'];
 };
 
 export function AppShell({
@@ -24,18 +26,39 @@ export function AppShell({
   isSessionLoading,
   isCreatingSession,
   networkStatus,
+  mode,
 }: AppShellProps) {
+  const isLiveOffline = mode === 'live' && networkStatus === 'offline';
+  const modePresentation = {
+    mock: {
+      label: 'FIXTURE PREVIEW',
+      description:
+        'Offline-ready sample conversation — no backend connection. Simulated, not real backend enforcement.',
+    },
+    'backend-mock': {
+      label: 'BACKEND MOCK',
+      description:
+        'Simulated session, transcript, and workflow stream — no server connection. Simulated, not real backend enforcement.',
+    },
+    live: {
+      label: 'LIVE BACKEND',
+      description:
+        'Live session and event-stream transport only; approval and tool execution are not connected.',
+    },
+  }[mode];
   const previousNetworkStatus = useRef(networkStatus);
   const [networkAnnouncement, setNetworkAnnouncement] = useState('');
 
   useEffect(() => {
     if (previousNetworkStatus.current !== networkStatus) {
       setNetworkAnnouncement(
-        networkStatus === 'online' ? 'Connection restored. Session actions are available.' : '',
+        mode === 'live' && networkStatus === 'online'
+          ? 'Connection restored. Session actions are available.'
+          : '',
       );
       previousNetworkStatus.current = networkStatus;
     }
-  }, [networkStatus]);
+  }, [mode, networkStatus]);
 
   return (
     <div className="app-shell">
@@ -121,9 +144,7 @@ export function AppShell({
 
       <div className="workspace">
         <header className="topbar" aria-busy={isCreatingSession}>
-          <div
-            className={`mock-mode-banner${networkStatus === 'offline' ? ' mock-mode-banner-offline' : ''}`}
-          >
+          <div className={`mock-mode-banner${isLiveOffline ? ' mock-mode-banner-offline' : ''}`}>
             <div
               className="visually-hidden"
               role="status"
@@ -133,17 +154,17 @@ export function AppShell({
             >
               {networkAnnouncement}
             </div>
-            <div className="mock-mode-status" role="status" aria-label="Mock mode status">
+            <div className="mock-mode-status" role="status" aria-label="Application mode">
               <span className="mock-mode-indicator" aria-hidden="true" />
-              <strong>MOCK MODE</strong>
-              <span>Mock data is in use — no AI service is connected.</span>
+              <strong>{modePresentation.label}</strong>
+              <span>{modePresentation.description}</span>
             </div>
             {isCreatingSession && (
               <div className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">
                 Creating session…
               </div>
             )}
-            {networkStatus === 'offline' && (
+            {isLiveOffline && (
               <div
                 className="offline-status"
                 role="status"

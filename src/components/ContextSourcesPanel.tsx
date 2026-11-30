@@ -30,8 +30,8 @@ export function ContextSourcesPanel({ sources, onToggleSource }: ContextSourcesP
         </div>
       </div>
       <p className="panel-description">
-        Choose which sources are available to this session. Screen context starts off and only turns
-        on when you choose.
+        Choose which sources are shown in this session. Screen context is simulated, not real
+        backend enforcement; this control does not capture or share screen contents.
       </p>
       {sources.length > 0 ? (
         <ul className="context-source-list">
@@ -55,8 +55,8 @@ export function ContextSourcesPanel({ sources, onToggleSource }: ContextSourcesP
                     aria-atomic="true"
                   >
                     {source.enabled
-                      ? 'Screen context is on — enabled for this session.'
-                      : 'Screen context is off — nothing from your screen is shared.'}
+                      ? 'Screen context simulation is on. Simulated, not real backend enforcement; no screen contents are captured or shared.'
+                      : 'Screen context simulation is off. Simulated, not real backend enforcement; no screen contents are captured or shared.'}
                   </span>
                 )}
               </span>
@@ -64,7 +64,9 @@ export function ContextSourcesPanel({ sources, onToggleSource }: ContextSourcesP
                 <input
                   type="checkbox"
                   role="switch"
-                  aria-label={source.label}
+                  aria-label={
+                    source.type === 'screen' ? `${source.label} (simulated)` : source.label
+                  }
                   aria-describedby={
                     source.type === 'screen' ? `${source.id}-sharing-state` : undefined
                   }

@@ -1,55 +1,116 @@
-import type { SessionStatus } from '../models/session';
+import type { Session } from '../models/session';
 
-/**
- * Identifier formats are not constrained in API Specifications & Interface Contracts v1.0.
- */
 export type SessionId = string;
 export type RequestId = string;
-
-/**
- * TODO: The API contract does not define timestamp fields or their wire format.
- */
 export type ApiTimestamp = string;
 
-/**
- * Existing local session lifecycle states. TODO: Backend must confirm whether these are
- * the session retrieval route's status values before this type is used for API data.
- */
-export type SessionLifecycleStatus = SessionStatus;
+export type BackendSessionState =
+  'created' | 'active' | 'paused' | 'stopping' | 'completed' | 'failed' | 'expired';
 
-/**
- * The standard error example documents this nested payload shape. Its code values are not
- * enumerated, so code remains an open string.
- */
+export type BackendSessionResponse = Readonly<{
+  session_id: string;
+  state: BackendSessionState;
+  user_id: string | null;
+  created_at: ApiTimestamp;
+  updated_at: ApiTimestamp;
+  expires_at: ApiTimestamp;
+  metadata: Readonly<Record<string, unknown>>;
+  event_count: number;
+  is_terminal: boolean;
+  command_idempotent: boolean;
+}>;
+
 export type ApiErrorPayload = Readonly<{
   error: Readonly<{
     code: string;
     message: string;
-    request_id: RequestId;
+    message_safe_for_user: string;
+    request_id?: RequestId | null;
+    correlation_id: string;
+    retryable?: boolean;
+    details_redacted?: Readonly<Record<string, unknown>>;
   }>;
 }>;
 
+export type ApprovalDecisionError = ApiErrorPayload;
+export type ApprovalDecisionStatus = string;
+
+export type ApprovalDecisionRequest = Readonly<{
+  session_id?: string | null;
+  action_id: string;
+  approved: boolean;
+  reason?: string | null;
+}>;
+
+export type ApprovalDecisionResponse = Readonly<{
+  action_id: string;
+  status: ApprovalDecisionStatus;
+  message: string;
+}>;
+
 export const API_ROUTES = {
+  sessions: '/api/v1/sessions',
   session: '/api/v1/sessions/{session_id}',
+  sessionStart: '/api/v1/sessions/{session_id}/resume',
+  sessionEnd: '/api/v1/sessions/{session_id}/stop',
+  sessionEvents: '/api/v1/sessions/{session_id}/events/stream',
+  sessionEventsReplay: '/api/v1/sessions/{session_id}/events/replay',
+  sessionPipeline: '/api/v1/sessions/{session_id}/pipeline/run',
+  approvalDecision: '/api/v1/approvals',
   health: '/api/v1/health',
 } as const;
 
-/** Path parameter documented by GET /api/v1/sessions/{session_id}. */
-export type SessionRetrievalRequest = Readonly<{
-  session_id: SessionId;
+export type SessionCreationRequest = Readonly<{
+  title: string;
 }>;
 
-/**
- * TODO: The v1.0 document names this route but supplies no success response schema.
- * Keep the body opaque until the backend validates and publishes its fields.
- */
-export type SessionRetrievalResponse = unknown;
+export type BackendSessionCreationRequest = Readonly<{
+  user_id?: string;
+  metadata: Readonly<Record<string, unknown>>;
+}>;
 
-/** GET /api/v1/health has no documented path parameters, query, or request body. */
+export type BackendSessionEvent = Readonly<{
+  event_id: string;
+  seq: number;
+  session_id: string;
+  event_type: string;
+  payload: Readonly<Record<string, unknown>>;
+  timestamp: ApiTimestamp;
+}>;
+
+export type PipelineRunRequest = Readonly<{
+  input_text?: string | null;
+  audio_base64?: string | null;
+  risk_override?: string | null;
+}>;
+
+export type PipelineStepResult = Readonly<{
+  module: string;
+  status: string;
+  output: Readonly<Record<string, unknown>>;
+}>;
+
+export type PipelineRunResponse = Readonly<{
+  session_id: string;
+  status: string;
+  correlation_id: string | null;
+  request_id: string | null;
+  transcript: string;
+  ai_response: string;
+  workflow: Readonly<Record<string, unknown>>;
+  steps: readonly PipelineStepResult[];
+  total_latency_ms: number;
+}>;
+
+export type SessionMutationResponse = Session;
+export type SessionRetrievalRequest = Readonly<{ session_id: SessionId }>;
+export type SessionRetrievalResponse = Session;
 export type HealthCheckRequest = void;
 
-/**
- * TODO: The v1.0 document names this route but supplies no success response schema,
- * health status enum, or timestamp fields.
- */
-export type HealthCheckResponse = unknown;
+export type HealthCheckResponse = Readonly<{
+  status: string;
+  service?: string;
+  version?: string;
+  environment?: string;
+  mock_mode?: boolean;
+}>;

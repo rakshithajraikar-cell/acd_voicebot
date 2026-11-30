@@ -18,7 +18,7 @@ describe('ContextSourcesPanel', () => {
     const panel = screen.getByRole('region', { name: 'Context & Sources' });
     expect(panel).toBeInTheDocument();
     for (const [label, type] of [
-      ['Screen context', 'Screen source'],
+      ['Screen context (simulated)', 'Screen source'],
       ['Meeting agenda', 'File source'],
       ['Session notes', 'Note source'],
       ['Other source', 'Other source'],
@@ -27,16 +27,18 @@ describe('ContextSourcesPanel', () => {
       expect(source).toBeInTheDocument();
       expect(source.closest('li')).toHaveTextContent(type);
     }
-    expect(within(panel).getByRole('switch', { name: 'Screen context' })).not.toBeChecked();
+    expect(
+      within(panel).getByRole('switch', { name: 'Screen context (simulated)' }),
+    ).not.toBeChecked();
     expect(within(panel).getByRole('switch', { name: 'Meeting agenda' })).toBeChecked();
     expect(within(panel).getByRole('status')).toHaveTextContent(
-      'Screen context is off — nothing from your screen is shared.',
+      'Screen context simulation is off. Simulated, not real backend enforcement; no screen contents are captured or shared.',
     );
+    expect(within(panel).getByText(/Simulated, not real backend enforcement/)).toBeInTheDocument();
     expect(within(panel).getByText('Not shared')).toBeInTheDocument();
-    expect(within(panel).getByRole('switch', { name: 'Screen context' })).toHaveAttribute(
-      'aria-describedby',
-      'screen-sharing-state',
-    );
+    expect(
+      within(panel).getByRole('switch', { name: 'Screen context (simulated)' }),
+    ).toHaveAttribute('aria-describedby', 'screen-sharing-state');
   });
 
   it('supports keyboard toggling and reports the explicit source state change', async () => {
@@ -48,7 +50,7 @@ describe('ContextSourcesPanel', () => {
         onToggleSource={onToggleSource}
       />,
     );
-    const screenSwitch = screen.getByRole('switch', { name: 'Screen context' });
+    const screenSwitch = screen.getByRole('switch', { name: 'Screen context (simulated)' });
 
     await user.tab();
     expect(screenSwitch).toHaveFocus();

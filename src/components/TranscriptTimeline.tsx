@@ -3,7 +3,7 @@ import { AudioLines, Bot, Gauge, PencilLine, UserRound } from 'lucide-react';
 import type { TranscriptEvent } from '../types';
 
 type TranscriptTimelineProps = {
-  events: TranscriptEvent[];
+  events: readonly TranscriptEvent[];
 };
 
 function formatTimestamp(timestamp: string): string {
@@ -38,12 +38,9 @@ function ConfidenceLabel({ confidence }: { confidence: number }) {
   const percentage = Math.round(confidence * 100);
 
   return (
-    <span
-      className="transcript-confidence-label"
-      aria-label={`Mock demo confidence: ${percentage}%`}
-    >
+    <span className="transcript-confidence-label" aria-label={`Confidence: ${percentage}%`}>
       <Gauge size={10} aria-hidden="true" />
-      Mock demo confidence: {percentage}%
+      Confidence: {percentage}%
     </span>
   );
 }
@@ -143,7 +140,7 @@ export function TranscriptTimeline({ events }: TranscriptTimelineProps) {
           <AudioLines size={20} aria-hidden="true" />
         </span>
         <strong>No transcript yet</strong>
-        <span>Start a session to see events here, or explore the sample conversation.</span>
+        <span>Start a session to see events here.</span>
       </div>
     );
   }

@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { upsertTranscriptEvent } from './transcriptStore';
-import type { TranscriptEvent } from '../types';
+import {
+  createSessionStreamStoreState,
+  sessionStreamStoreReducer,
+  upsertTranscriptEvent,
+} from './transcriptStore';
+import type { SessionStreamMessage, TranscriptEvent, WorkflowEvent } from '../types';
 
 const existingEvents: TranscriptEvent[] = [
   {
@@ -173,6 +177,7 @@ describe('upsertTranscriptEvent', () => {
     const interimRevision: TranscriptEvent = {
       ...initial,
       id: 'user-interim-revision',
+      revision: 2,
       text: 'Schedule the design review',
       timestamp: '2026-11-04T08:00:02.000Z',
       confidence: undefined,
@@ -180,6 +185,7 @@ describe('upsertTranscriptEvent', () => {
     const finalWithoutConfidence: TranscriptEvent = {
       ...interimRevision,
       id: 'user-final',
+      revision: 3,
       isFinal: true,
       text: 'Schedule the design review tomorrow.',
       timestamp: '2026-11-04T08:00:03.000Z',
@@ -187,6 +193,7 @@ describe('upsertTranscriptEvent', () => {
     const finalWithUpdatedConfidence: TranscriptEvent = {
       ...finalWithoutConfidence,
       id: 'user-final-confidence-update',
+      revision: 4,
       text: 'Schedule the design review tomorrow at 10.',
       timestamp: '2026-11-04T08:00:04.000Z',
       confidence: 0.88,
@@ -230,5 +237,205 @@ describe('upsertTranscriptEvent', () => {
     expect(afterFinal).toHaveLength(1);
     expect(afterFinal[0].confidence).toBeUndefined();
     expect(afterFinal[0]).not.toHaveProperty('confidence');
+  });
+});
+
+describe('sessionStreamStoreReducer', () => {
+  it('deduplicates replayed event IDs and drains sequence gaps in order', () => {
+    const firstEvent: TranscriptEvent = {
+      ...existingEvents[0],
+      id: 'stream-event-1',
+      segmentId: 'stream-segment-1',
+      text: 'First in sequence.',
+    };
+    const secondEvent: TranscriptEvent = {
+      ...existingEvents[0],
+      id: 'stream-event-2',
+      segmentId: 'stream-segment-2',
+      text: 'Second in sequence.',
+    };
+    const firstMessage: SessionStreamMessage = {
+      eventId: 'event-1',
+      sequence: 1,
+      event: firstEvent,
+    };
+    const secondMessage: SessionStreamMessage = {
+      eventId: 'event-2',
+      sequence: 2,
+      event: secondEvent,
+    };
+
+    const waitingForReplay = sessionStreamStoreReducer(createSessionStreamStoreState(), {
+      type: 'stream-message',
+      message: secondMessage,
+    });
+    expect(waitingForReplay.transcriptEvents).toHaveLength(0);
+    expect(waitingForReplay.pendingEvents.size).toBe(1);
+
+    const afterReplay = sessionStreamStoreReducer(waitingForReplay, {
+      type: 'stream-message',
+      message: firstMessage,
+    });
+    expect(afterReplay.transcriptEvents.map((event) => event.text)).toEqual([
+      'First in sequence.',
+      'Second in sequence.',
+    ]);
+    expect(afterReplay.lastAppliedSequence).toBe(2);
+    expect(afterReplay.pendingEvents.size).toBe(0);
+
+    const afterDuplicate = sessionStreamStoreReducer(afterReplay, {
+      type: 'stream-message',
+      message: firstMessage,
+    });
+    expect(afterDuplicate).toBe(afterReplay);
+    expect(afterDuplicate.transcriptEvents).toHaveLength(2);
+  });
+
+  it('applies related workflow progress once alongside a backend transcript event', () => {
+    const message: SessionStreamMessage = {
+      eventId: 'transcription-event',
+      sequence: 1,
+      event: {
+        type: 'user',
+        id: 'transcription-event',
+        segmentId: 'backend-segment',
+        isFinal: true,
+        revision: 1,
+        timestamp: '2026-11-21T10:00:00.000Z',
+        speaker: 'You',
+        text: 'Plan a design review.',
+      },
+      relatedEvents: [
+        {
+          type: 'workflow',
+          id: 'transcription-event',
+          workflowId: 'backend-pipeline-session-001',
+          stepId: 'transcription',
+          stepTitle: 'Transcription',
+          status: 'succeeded',
+          timestamp: '2026-11-21T10:00:00.000Z',
+        },
+      ],
+    };
+
+    const state = sessionStreamStoreReducer(createSessionStreamStoreState(), {
+      type: 'stream-message',
+      message,
+    });
+
+    expect(state.lastAppliedSequence).toBe(1);
+    expect(state.transcriptEvents).toHaveLength(1);
+    expect(state.workflowSteps).toMatchObject([{ stepId: 'transcription', status: 'succeeded' }]);
+  });
+
+  it('keeps workflow steps unique and prevents terminal status regressions', () => {
+    const workflowEvent = (id: string, sequence: number, status: WorkflowEvent['status']) =>
+      ({
+        eventId: id,
+        sequence,
+        event: {
+          type: 'workflow',
+          id,
+          workflowId: 'workflow-1',
+          stepId: 'draft',
+          stepTitle: 'Draft agenda',
+          status,
+          timestamp: `2026-11-04T08:00:0${sequence}.000Z`,
+          detail: status,
+        },
+      }) satisfies SessionStreamMessage;
+
+    let state = createSessionStreamStoreState();
+    state = sessionStreamStoreReducer(state, {
+      type: 'stream-message',
+      message: workflowEvent('workflow-pending', 1, 'pending'),
+    });
+    state = sessionStreamStoreReducer(state, {
+      type: 'stream-message',
+      message: workflowEvent('workflow-progress', 2, 'running'),
+    });
+    state = sessionStreamStoreReducer(state, {
+      type: 'stream-message',
+      message: workflowEvent('workflow-complete', 3, 'succeeded'),
+    });
+    state = sessionStreamStoreReducer(state, {
+      type: 'stream-message',
+      message: workflowEvent('workflow-stale-progress', 4, 'running'),
+    });
+
+    expect(state.workflowSteps).toHaveLength(1);
+    expect(state.workflowSteps[0].status).toBe('succeeded');
+    expect(state.workflowSteps[0].detail).toBe('succeeded');
+    expect(state.workflowSteps[0].createdAt).toBe('2026-11-04T08:00:01.000Z');
+    expect(state.workflowSteps[0].startedAt).toBe('2026-11-04T08:00:02.000Z');
+    expect(state.workflowSteps[0].finishedAt).toBe('2026-11-04T08:00:03.000Z');
+    expect(state.appliedEventIds.size).toBe(4);
+    expect(state.lastAppliedSequence).toBe(4);
+  });
+
+  it('does not mark an earlier step succeeded when a later step appears', () => {
+    const eventForStep = (
+      id: string,
+      sequence: number,
+      stepId: string,
+      status: WorkflowEvent['status'],
+    ): SessionStreamMessage => ({
+      eventId: id,
+      sequence,
+      event: {
+        type: 'workflow',
+        id,
+        workflowId: 'workflow-1',
+        stepId,
+        stepTitle: stepId,
+        status,
+        timestamp: `2026-11-04T08:00:0${sequence}.000Z`,
+      },
+    });
+
+    let state = createSessionStreamStoreState();
+    state = sessionStreamStoreReducer(state, {
+      type: 'stream-message',
+      message: eventForStep('step-one-running', 1, 'step-one', 'running'),
+    });
+    state = sessionStreamStoreReducer(state, {
+      type: 'stream-message',
+      message: eventForStep('step-two-success', 2, 'step-two', 'succeeded'),
+    });
+
+    expect(state.workflowSteps.map(({ stepId, status }) => [stepId, status])).toEqual([
+      ['step-one', 'running'],
+      ['step-two', 'succeeded'],
+    ]);
+  });
+
+  it('does not replace a newer transcript revision with a stale event ID', () => {
+    const newestEvent: TranscriptEvent = {
+      ...existingEvents[0],
+      id: 'transcript-newest',
+      segmentId: 'stable-segment',
+      isFinal: true,
+      revision: 4,
+      text: 'The current finalized text.',
+    };
+    const staleEvent: TranscriptEvent = {
+      ...newestEvent,
+      id: 'transcript-stale-replay',
+      revision: 3,
+      text: 'An older finalized text.',
+    };
+
+    const afterNewest = sessionStreamStoreReducer(createSessionStreamStoreState(), {
+      type: 'stream-message',
+      message: { eventId: 'event-1', sequence: 1, event: newestEvent },
+    });
+    const afterStaleReplay = sessionStreamStoreReducer(afterNewest, {
+      type: 'stream-message',
+      message: { eventId: 'event-2', sequence: 2, event: staleEvent },
+    });
+
+    expect(afterStaleReplay.transcriptEvents).toHaveLength(1);
+    expect(afterStaleReplay.transcriptEvents[0]).toEqual(newestEvent);
+    expect(afterStaleReplay.lastAppliedSequence).toBe(2);
   });
 });

@@ -17,6 +17,7 @@ import type { SessionLoadingAction, SessionRequestState } from '../hooks/useMock
 
 type SessionControlsProps = {
   session: Session | null;
+  liveAudioEnabled?: boolean;
   onStart: () => void;
   onPauseCapture: () => CaptureActionResult;
   onResumeCapture: () => CaptureActionResult;
@@ -41,6 +42,7 @@ function formatTimestamp(value: string): string {
 
 export function SessionControls({
   session,
+  liveAudioEnabled = false,
   onStart,
   onPauseCapture,
   onResumeCapture,
@@ -292,7 +294,9 @@ export function SessionControls({
         </span>
       )}
       <p className="session-capture-disclosure" id="session-capture-disclosure">
-        The demo does not save or transmit microphone audio.
+        {liveAudioEnabled
+          ? 'Starting a session does not access the microphone. Use Voice input to record and upload only with your explicit consent.'
+          : 'The demo does not save or transmit microphone audio.'}
       </p>
       <div className="session-actions">
         <button

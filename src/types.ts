@@ -36,6 +36,52 @@ export type TranscriptEvent =
       confidence?: number;
     }>;
 
+export type WorkflowStepStatus =
+  'pending' | 'running' | 'succeeded' | 'failed' | 'awaiting-approval';
+
+export type WorkflowEvent = Readonly<{
+  type: 'workflow';
+  id: string;
+  workflowId: string;
+  stepId: string;
+  stepTitle: string;
+  status: WorkflowStepStatus;
+  timestamp: string;
+  detail?: string;
+}>;
+
+export type WorkflowStep = Readonly<{
+  workflowId: string;
+  stepId: string;
+  stepTitle: string;
+  status: WorkflowStepStatus;
+  createdAt: string;
+  updatedAt: string;
+  startedAt?: string;
+  finishedAt?: string;
+  detail?: string;
+}>;
+
+export type PendingApprovalRequest = Readonly<{
+  eventId: string;
+  sessionId: string;
+  actionId: string;
+  toolName: string;
+  riskLevel: string;
+  message: string;
+}>;
+
+export type SessionStreamEvent = TranscriptEvent | WorkflowEvent;
+
+/** Replay-stable stream envelope; sequence is contiguous within a session. */
+export type SessionStreamMessage = Readonly<{
+  eventId: string;
+  sequence: number;
+  event: SessionStreamEvent;
+  relatedEvents?: readonly SessionStreamEvent[];
+  approvalRequest?: PendingApprovalRequest;
+}>;
+
 export type DemoWorkspace = {
   sessionName: string;
   transcript: TranscriptEvent[];

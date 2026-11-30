@@ -3,9 +3,16 @@ import { API_ROUTES } from './contracts';
 import type { ApiErrorPayload, HealthCheckRequest, SessionRetrievalRequest } from './contracts';
 
 describe('documented API contracts', () => {
-  it('records the documented session and health routes', () => {
+  it('records the verified backend session, event, pipeline, and health routes', () => {
     expect(API_ROUTES).toEqual({
+      sessions: '/api/v1/sessions',
       session: '/api/v1/sessions/{session_id}',
+      sessionStart: '/api/v1/sessions/{session_id}/resume',
+      sessionEnd: '/api/v1/sessions/{session_id}/stop',
+      sessionEvents: '/api/v1/sessions/{session_id}/events/stream',
+      sessionEventsReplay: '/api/v1/sessions/{session_id}/events/replay',
+      sessionPipeline: '/api/v1/sessions/{session_id}/pipeline/run',
+      approvalDecision: '/api/v1/approvals',
       health: '/api/v1/health',
     });
   });
@@ -17,7 +24,11 @@ describe('documented API contracts', () => {
       error: {
         code: 'INVALID_REQUEST',
         message: 'The request is invalid.',
+        message_safe_for_user: 'The request is invalid.',
+        retryable: false,
+        correlation_id: 'corr-001',
         request_id: 'req-001',
+        details_redacted: {},
       },
     };
 

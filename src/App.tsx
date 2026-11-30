@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   CheckCircle2,
@@ -12,22 +12,26 @@ import {
   Sparkles,
   WifiOff,
 } from 'lucide-react';
-import { ApiClientError, type ApiClient } from './api/client';
+import { ApiClientError, type ApiClient, type ApiClientConfiguration } from './api/client';
 import { apiClient, apiClientConfiguration } from './api/configuredClient';
-import { apiRouteOverview } from './api/routeOverview';
+import { apiCapabilities, apiRouteOverview, apiRouteStatuses } from './api/routeOverview';
 import { AppShell } from './components/AppShell';
+import { ApprovalDecisionDialog } from './components/ApprovalDecisionDialog';
 import { ContextSourcesPanel } from './components/ContextSourcesPanel';
+import { LiveVoiceCapturePanel } from './components/LiveVoiceCapturePanel';
 import { MicrophonePanel } from './components/MicrophonePanel';
 import { SessionControls } from './components/SessionControls';
 import { ToolApprovalDemo } from './components/ToolApprovalDemo';
 import { TranscriptTimeline } from './components/TranscriptTimeline';
+import { WorkflowProgress } from './components/WorkflowProgress';
 import { useMockSession } from './hooks/useMockSession';
+import { useSessionEventStream } from './hooks/useSessionEventStream';
 import type { Session } from './models/session';
-import { upsertTranscriptEvent } from './stores/transcriptStore';
+import { createSessionStreamStoreState, sessionStreamStoreReducer } from './stores/transcriptStore';
 import { startMockTranscription } from './services/mockTranscriptionService';
 import { getDemoWorkspace } from './services/demoWorkspaceService';
 import type { HealthCheckResponse, SessionRetrievalResponse } from './api/contracts';
-import type { TranscriptEvent } from './types';
+import type { PendingApprovalRequest, SessionStreamMessage } from './types';
 
 type ApiLoadState =
   | Readonly<{ status: 'idle' }>
@@ -39,24 +43,69 @@ type ApiLoadState =
       health: HealthCheckResponse;
     }>
   | Readonly<{ status: 'error'; message: string }>;
+type ApiRetryAction = 'load' | 'create';
 type ApiResponseData = Readonly<{
   session: SessionRetrievalResponse;
   health: HealthCheckResponse;
 }>;
+
+type StreamDisplayStatus =
+  'idle' | 'connecting' | 'connected' | 'reconnected' | 'reconnecting' | 'offline' | 'failed';
+
+function StreamStatusIcon({ status }: { status: StreamDisplayStatus }) {
+  if (status === 'connecting') {
+    return (
+      <LoaderCircle className="live-indicator-icon loading-spinner" size={13} aria-hidden="true" />
+    );
+  }
+  if (status === 'connected') {
+    return <CheckCircle2 className="live-indicator-icon" size={13} aria-hidden="true" />;
+  }
+  if (status === 'reconnected') {
+    return <CheckCircle2 className="live-indicator-icon" size={13} aria-hidden="true" />;
+  }
+  if (status === 'reconnecting') {
+    return (
+      <RefreshCw className="live-indicator-icon loading-spinner" size={13} aria-hidden="true" />
+    );
+  }
+  if (status === 'offline') {
+    return <WifiOff className="live-indicator-icon" size={13} aria-hidden="true" />;
+  }
+  if (status === 'failed') {
+    return <CircleAlert className="live-indicator-icon" size={13} aria-hidden="true" />;
+  }
+  return <Circle className="live-indicator-icon" size={13} aria-hidden="true" />;
+}
 
 function formatApiResponse(response: unknown): string {
   return JSON.stringify(response, null, 2) ?? String(response);
 }
 
 type AppProps = Readonly<{
-  client?: ApiClient;
+  client?: Pick<ApiClient, 'getSession' | 'healthCheck' | 'subscribeToSessionEvents'> &
+    Partial<
+      Pick<
+        ApiClient,
+        'createSession' | 'startSession' | 'endSession' | 'runPipeline' | 'submitApprovalDecision'
+      >
+    >;
+  mode?: ApiClientConfiguration['mode'];
 }>;
 
-function App({ client = apiClient }: AppProps) {
+function App({ client = apiClient, mode = apiClientConfiguration.mode }: AppProps) {
   const newSessionButtonRef = useRef<HTMLButtonElement>(null);
   const apiFeedbackRef = useRef<HTMLDivElement>(null);
   const apiRetryButtonRef = useRef<HTMLButtonElement>(null);
   const focusNewSession = useCallback(() => newSessionButtonRef.current?.focus(), []);
+  const liveLifecycle =
+    mode === 'live' && client.createSession && client.startSession && client.endSession
+      ? {
+          createSession: client.createSession.bind(client),
+          startSession: client.startSession.bind(client),
+          endSession: client.endSession.bind(client),
+        }
+      : undefined;
   const {
     session,
     networkStatus,
@@ -76,20 +125,69 @@ function App({ client = apiClient }: AppProps) {
     renameSession,
     setContextSourceEnabled,
     retryFailedAction,
-  } = useMockSession();
+  } = useMockSession(mode === 'live' ? null : undefined, liveLifecycle);
   const createTriggerRef = useRef<HTMLButtonElement | null>(null);
   const stopTranscriptionRef = useRef<(() => void) | null>(null);
-  const [events, setEvents] = useState<TranscriptEvent[]>([]);
+  const mockEventSequenceRef = useRef(0);
+  const [streamState, dispatchStreamEvent] = useReducer(
+    sessionStreamStoreReducer,
+    undefined,
+    createSessionStreamStoreState,
+  );
+  const [pendingApproval, setPendingApproval] = useState<PendingApprovalRequest | null>(null);
+  const { transcriptEvents: events, workflowSteps } = streamState;
+  const appendStreamEvent = useCallback((message: SessionStreamMessage) => {
+    dispatchStreamEvent({ type: 'stream-message', message });
+    if (message.approvalRequest) setPendingApproval(message.approvalRequest);
+  }, []);
+  useEffect(() => {
+    if (session?.status !== 'active') setPendingApproval(null);
+  }, [session?.id, session?.status]);
+  const eventStream = useSessionEventStream({
+    client,
+    sessionId: session?.id ?? null,
+    enabled: session?.status === 'active',
+    onEvent: appendStreamEvent,
+  });
+  const isSessionActive = session?.status === 'active';
+  const liveTransportOffline = mode === 'live' && networkStatus === 'offline';
+  const streamDisplayStatus: StreamDisplayStatus = !isSessionActive
+    ? 'idle'
+    : eventStream.status === 'failed'
+      ? 'failed'
+      : liveTransportOffline || eventStream.status === 'disconnected'
+        ? 'offline'
+        : eventStream.status;
+  const streamLabel =
+    streamDisplayStatus === 'idle'
+      ? mode === 'mock'
+        ? 'MOCK SESSION'
+        : 'Not connected'
+      : streamDisplayStatus === 'reconnected'
+        ? 'Reconnected'
+        : streamDisplayStatus === 'failed'
+          ? 'Connection failed'
+          : streamDisplayStatus === 'connected' && mode !== 'live'
+            ? `Connected · ${mode}`
+            : streamDisplayStatus[0].toUpperCase() + streamDisplayStatus.slice(1);
   const [apiState, setApiState] = useState<ApiLoadState>({ status: 'idle' });
+  const [pipelineState, setPipelineState] = useState<
+    Readonly<{ status: 'idle' | 'loading' | 'success' | 'error'; message?: string }>
+  >({ status: 'idle' });
+  const [apiRetryAction, setApiRetryAction] = useState<ApiRetryAction>('load');
+  const [isCreatingApiSession, setIsCreatingApiSession] = useState(false);
   const previousApiStatus = useRef<ApiLoadState['status']>(apiState.status);
   const [lastApiResponse, setLastApiResponse] = useState<ApiResponseData | null>(null);
-  const visibleApiState: ApiLoadState =
-    networkStatus === 'offline'
-      ? { status: 'offline' }
-      : apiState.status === 'offline'
-        ? { status: 'idle' }
-        : apiState;
+  const isLiveOffline = mode === 'live' && networkStatus === 'offline';
+  const sessionNetworkStatus = isLiveOffline ? 'offline' : 'online';
+  const visibleApiState: ApiLoadState = isLiveOffline
+    ? { status: 'offline' }
+    : apiState.status === 'offline' && networkStatus === 'online'
+      ? { status: 'idle' }
+      : apiState;
   const apiResponse = visibleApiState.status === 'success' ? visibleApiState : lastApiResponse;
+  const isCreatingSession = loadingAction === 'create' || isCreatingApiSession;
+  const isSessionActionLoading = isSessionLoading || isCreatingApiSession;
 
   useEffect(() => {
     if (visibleApiState.status === 'error' && previousApiStatus.current !== 'error') {
@@ -132,35 +230,43 @@ function App({ client = apiClient }: AppProps) {
       });
       return;
     }
-    if (networkStatus === 'offline' && apiClientConfiguration.mode === 'http') {
+    if (networkStatus === 'offline' && mode === 'live') {
       setApiState({ status: 'offline' });
       return;
     }
 
+    setApiRetryAction('load');
     setApiState({ status: 'loading' });
     try {
       const sessionResponse = await client.getSession({ session_id: sessionId });
       const healthResponse = await client.healthCheck();
-      const result = await getDemoWorkspace();
-      if (!result.ok) {
-        setApiState({ status: 'error', message: `Couldn’t load session. ${result.error.message}` });
-        return;
-      }
-
-      if (options.renameCurrentSession ?? true) {
-        const renameResult = renameSession(result.data.sessionName);
-        if (!renameResult.ok) {
+      if (mode === 'mock') {
+        const result = await getDemoWorkspace();
+        if (!result.ok) {
           setApiState({
             status: 'error',
-            message: `Couldn’t update session. ${renameResult.error.message}`,
+            message: `Couldn’t load session. ${result.error.message}`,
           });
           return;
         }
+
+        if (options.renameCurrentSession ?? true) {
+          const renameResult = renameSession(result.data.sessionName);
+          if (!renameResult.ok) {
+            setApiState({
+              status: 'error',
+              message: `Couldn’t update session. ${renameResult.error.message}`,
+            });
+            return;
+          }
+        }
+
+        dispatchStreamEvent({
+          type: 'merge-fixture-transcript',
+          events: result.data.transcript,
+        });
       }
 
-      setEvents((currentEvents) =>
-        result.data.transcript.reduce(upsertTranscriptEvent, currentEvents),
-      );
       setLastApiResponse({ session: sessionResponse, health: healthResponse });
       setApiState({
         status: 'success',
@@ -187,9 +293,17 @@ function App({ client = apiClient }: AppProps) {
     const result = await startSession();
     if (result?.ok) {
       stopTranscriptionRef.current?.();
-      stopTranscriptionRef.current = startMockTranscription((event) => {
-        setEvents((currentEvents) => upsertTranscriptEvent(currentEvents, event));
-      });
+      mockEventSequenceRef.current = streamState.lastAppliedSequence;
+      stopTranscriptionRef.current =
+        mode === 'mock'
+          ? startMockTranscription((event) => {
+              appendStreamEvent({
+                eventId: event.id,
+                sequence: ++mockEventSequenceRef.current,
+                event,
+              });
+            })
+          : null;
       await loadWorkspace({
         renameCurrentSession: false,
         sessionStatus: result.data.status,
@@ -205,19 +319,112 @@ function App({ client = apiClient }: AppProps) {
     }
   }
 
+  async function handleRunSamplePipeline() {
+    if (!session || !client.runPipeline) {
+      setPipelineState({
+        status: 'error',
+        message: 'The configured client does not support the backend pipeline route.',
+      });
+      return;
+    }
+
+    setPipelineState({ status: 'loading' });
+    try {
+      const response = await client.runPipeline({
+        session_id: session.id,
+        input_text: 'Help me plan a focused product design review.',
+      });
+      if (response.session_id !== session.id) {
+        throw new Error('The backend pipeline response belongs to a different session.');
+      }
+      setPipelineState({
+        status: 'success',
+        message: 'Sample workflow submitted. Progress will appear from backend events.',
+      });
+    } catch (error) {
+      const userMessage =
+        error instanceof ApiClientError && error.apiError?.error?.message_safe_for_user
+          ? error.apiError.error.message_safe_for_user
+          : error instanceof Error && error.message.trim()
+            ? error.message
+            : 'Please try again.';
+      setPipelineState({
+        status: 'error',
+        message: `Could not run the sample workflow. ${userMessage}`,
+      });
+    }
+  }
+
   async function handleCreateSession() {
     const trigger =
       document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
-    createTriggerRef.current = trigger;
-    const result = await createSession();
-    if (!result?.ok) {
-      return;
+    if (mode === 'live') {
+      if (!liveLifecycle) {
+        setApiRetryAction('create');
+        setApiState({
+          status: 'error',
+          message: 'The configured live API client cannot create, start, or stop sessions.',
+        });
+        return;
+      }
+
+      createTriggerRef.current = trigger;
+      const result = await createSession(undefined, 'Untitled session');
+      if (!result?.ok) return;
+    } else if (mode !== 'mock') {
+      if (!client.createSession) {
+        setApiRetryAction('create');
+        setApiState({
+          status: 'error',
+          message: 'Couldn’t create session. The configured API client cannot create sessions.',
+        });
+        return;
+      }
+
+      setApiRetryAction('create');
+      setIsCreatingApiSession(true);
+      setApiState({ status: 'loading' });
+      try {
+        const apiSession = await client.createSession({ title: 'Untitled session' });
+        createTriggerRef.current = trigger;
+        const result = await createSession(apiSession.id, apiSession.title);
+        if (!result?.ok) {
+          return;
+        }
+      } catch (error) {
+        setApiState({
+          status: 'error',
+          message:
+            error instanceof Error && error.message.trim()
+              ? `Couldn’t create session. ${error.message}`
+              : 'Couldn’t create session. Please try again.',
+        });
+        return;
+      } finally {
+        setIsCreatingApiSession(false);
+      }
+    } else {
+      createTriggerRef.current = trigger;
+      const result = await createSession();
+      if (!result?.ok) {
+        return;
+      }
     }
+
     stopTranscriptionRef.current?.();
     stopTranscriptionRef.current = null;
-    setEvents([]);
+    dispatchStreamEvent({ type: 'reset' });
     setLastApiResponse(null);
     setApiState({ status: 'idle' });
+    setApiRetryAction('load');
+  }
+
+  function handleApiRetry() {
+    if (apiRetryAction === 'create') {
+      void handleCreateSession();
+      return;
+    }
+    void loadWorkspace();
   }
 
   useEffect(
@@ -237,12 +444,13 @@ function App({ client = apiClient }: AppProps) {
   return (
     <AppShell
       onNewSession={handleCreateSession}
-      isSessionLoading={isSessionLoading}
-      isCreatingSession={loadingAction === 'create'}
-      networkStatus={networkStatus}
+      isSessionLoading={isSessionActionLoading}
+      isCreatingSession={isCreatingSession}
+      networkStatus={sessionNetworkStatus}
+      mode={mode}
     >
       <main className="main-content" id="main-content" tabIndex={-1}>
-        <div className="page-heading" aria-busy={loadingAction === 'create'}>
+        <div className="page-heading" aria-busy={isCreatingSession}>
           <div>
             <div className="page-kicker">
               <span className="kicker-line" /> YOUR THINKING PARTNER
@@ -260,17 +468,17 @@ function App({ client = apiClient }: AppProps) {
             className="button button-new-session"
             type="button"
             aria-label="New session"
-            aria-busy={loadingAction === 'create'}
+            aria-busy={isCreatingSession}
             aria-live="polite"
             onClick={handleCreateSession}
-            disabled={isSessionLoading}
+            disabled={isSessionActionLoading}
           >
-            {loadingAction === 'create' ? (
+            {isCreatingSession ? (
               <LoaderCircle className="loading-spinner" size={16} aria-hidden="true" />
             ) : (
               <Plus size={16} aria-hidden="true" />
             )}
-            {loadingAction === 'create' ? 'Creating…' : 'New Session'}
+            {isCreatingSession ? 'Creating…' : 'New Session'}
           </button>
         </div>
 
@@ -289,17 +497,18 @@ function App({ client = apiClient }: AppProps) {
                 </div>
                 <SessionControls
                   session={session}
+                  liveAudioEnabled={mode === 'live'}
                   onStart={handleStartSession}
                   onPauseCapture={pauseCapture}
                   onResumeCapture={resumeCapture}
                   onEnd={handleEndSession}
-                  requestState={requestState}
-                  loadingAction={loadingAction}
+                  requestState={isCreatingApiSession ? 'loading' : requestState}
+                  loadingAction={isCreatingApiSession ? 'create' : loadingAction}
                   failedAction={failedAction}
                   error={sessionError}
                   captureError={captureError}
                   captureActionPending={captureActionPending}
-                  networkStatus={networkStatus}
+                  networkStatus={sessionNetworkStatus}
                   onRetry={handleRetrySessionRequest}
                   onSessionEnded={focusNewSession}
                 />
@@ -313,9 +522,59 @@ function App({ client = apiClient }: AppProps) {
                   </span>
                 </div>
                 <div className="transcript-tools">
-                  <span className="live-indicator">
-                    <span aria-hidden="true" /> MOCK SESSION
+                  {mode === 'live' && (
+                    <button
+                      className="button button-outline event-stream-reconnect"
+                      type="button"
+                      onClick={handleRunSamplePipeline}
+                      disabled={session?.status !== 'active' || pipelineState.status === 'loading'}
+                    >
+                      {pipelineState.status === 'loading' ? (
+                        <LoaderCircle className="loading-spinner" size={13} aria-hidden="true" />
+                      ) : (
+                        <Sparkles size={13} aria-hidden="true" />
+                      )}
+                      Run sample workflow
+                    </button>
+                  )}
+                  <span
+                    className={`live-indicator live-indicator-${streamDisplayStatus}`}
+                    data-stream-status={streamDisplayStatus}
+                    aria-label="Session connection status"
+                    role="status"
+                    aria-live={isSessionActive ? 'polite' : 'off'}
+                    aria-atomic="true"
+                  >
+                    <StreamStatusIcon status={streamDisplayStatus} />
+                    {streamLabel}
                   </span>
+                  {eventStream.error && eventStream.status === 'failed' && (
+                    <span className="event-stream-error" role="alert" aria-live="assertive">
+                      {eventStream.error.message}
+                    </span>
+                  )}
+                  {eventStream.status === 'failed' && (
+                    <button
+                      className="button button-outline event-stream-reconnect"
+                      type="button"
+                      onClick={eventStream.reconnect}
+                    >
+                      <RefreshCw size={13} aria-hidden="true" />
+                      Reconnect
+                    </button>
+                  )}
+                  {eventStream.error && eventStream.status !== 'failed' && (
+                    <span className="event-stream-error">{eventStream.error.message}</span>
+                  )}
+                  {pipelineState.message && (
+                    <span
+                      className={pipelineState.status === 'error' ? 'event-stream-error' : ''}
+                      role={pipelineState.status === 'error' ? 'alert' : 'status'}
+                      aria-live={pipelineState.status === 'error' ? 'assertive' : 'polite'}
+                    >
+                      {pipelineState.message}
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -323,7 +582,7 @@ function App({ client = apiClient }: AppProps) {
                 events={session?.status === 'active' || session?.status === 'ended' ? events : []}
               />
 
-              {events.length === 0 && (
+              {events.length === 0 && mode === 'mock' && (
                 <div className="conversation-empty-action">
                   <button
                     className="button button-primary"
@@ -366,7 +625,9 @@ function App({ client = apiClient }: AppProps) {
                   <span className="inline-lock" aria-hidden="true">
                     ●
                   </span>{' '}
-                  Your conversation stays in this local demo.
+                  {mode === 'mock'
+                    ? 'Your conversation stays in this local demo.'
+                    : 'Transcript events are coming from the connected session stream.'}
                 </p>
               )}
             </div>
@@ -382,7 +643,14 @@ function App({ client = apiClient }: AppProps) {
           </section>
 
           <aside className="right-rail" aria-label="Session tools">
-            <MicrophonePanel />
+            {mode === 'live' ? (
+              <LiveVoiceCapturePanel
+                sessionId={session?.status === 'active' ? session.id : null}
+                client={client}
+              />
+            ) : (
+              <MicrophonePanel />
+            )}
             <section
               className="panel api-panel"
               aria-labelledby="api-heading"
@@ -398,9 +666,11 @@ function App({ client = apiClient }: AppProps) {
                 </span>
               </div>
               <p className="panel-description">
-                {apiClientConfiguration.mode === 'mock'
+                {mode === 'mock'
                   ? 'Typed client, local mock response. No server connection.'
-                  : 'Typed client using the configured HTTP API.'}
+                  : mode === 'backend-mock'
+                    ? 'Typed in-memory backend mock with session events. No network connection.'
+                    : 'Typed client using the configured HTTP and SSE backend.'}
               </p>
               <div
                 ref={apiFeedbackRef}
@@ -422,8 +692,12 @@ function App({ client = apiClient }: AppProps) {
                 ) : visibleApiState.status === 'loading' ? (
                   <>
                     <LoaderCircle className="api-loading-spinner" size={15} aria-hidden="true" />
-                    <strong>Loading</strong>
-                    <span>Loading session details and health status…</span>
+                    <strong>{isCreatingApiSession ? 'Creating session' : 'Loading'}</strong>
+                    <span>
+                      {isCreatingApiSession
+                        ? 'Registering the session with the API…'
+                        : 'Loading session details and health status…'}
+                    </span>
                   </>
                 ) : (
                   <>
@@ -456,17 +730,20 @@ function App({ client = apiClient }: AppProps) {
               {visibleApiState.status === 'error' && (
                 <p className="api-retry-guidance">Your previous session data is still available.</p>
               )}
-              {apiResponse && (
-                <div className="api-response-details">
-                  <section className="api-session-details" aria-labelledby="api-session-details">
-                    <h3 id="api-session-details">Session response</h3>
-                    <pre>{formatApiResponse(apiResponse.session)}</pre>
-                  </section>
-                  <section className="api-session-details" aria-labelledby="api-health-details">
-                    <h3 id="api-health-details">Health response</h3>
-                    <pre>{formatApiResponse(apiResponse.health)}</pre>
-                  </section>
-                </div>
+              {import.meta.env.DEV && apiResponse && (
+                <details className="api-developer-details">
+                  <summary>Developer details · raw API responses</summary>
+                  <div className="api-response-details">
+                    <section className="api-session-details" aria-labelledby="api-session-details">
+                      <h3 id="api-session-details">Session response</h3>
+                      <pre>{formatApiResponse(apiResponse.session)}</pre>
+                    </section>
+                    <section className="api-session-details" aria-labelledby="api-health-details">
+                      <h3 id="api-health-details">Health response</h3>
+                      <pre>{formatApiResponse(apiResponse.health)}</pre>
+                    </section>
+                  </div>
+                </details>
               )}
               <div className="api-actions">
                 <button
@@ -476,15 +753,22 @@ function App({ client = apiClient }: AppProps) {
                   aria-live="polite"
                   aria-label={
                     visibleApiState.status === 'error'
-                      ? 'Retry session load'
-                      : 'Load mock session (local data)'
+                      ? apiRetryAction === 'create'
+                        ? 'Retry session creation'
+                        : 'Retry session load'
+                      : isCreatingApiSession
+                        ? 'Creating session'
+                        : 'Load mock session (local data)'
                   }
-                  onClick={() => loadWorkspace()}
+                  onClick={handleApiRetry}
                   aria-busy={visibleApiState.status === 'loading'}
                   disabled={
                     visibleApiState.status === 'loading' ||
                     visibleApiState.status === 'offline' ||
-                    (session?.status !== 'active' && session?.status !== 'ended')
+                    isCreatingApiSession ||
+                    (apiRetryAction === 'load' &&
+                      session?.status !== 'active' &&
+                      session?.status !== 'ended')
                   }
                 >
                   {visibleApiState.status === 'loading' ? (
@@ -493,14 +777,23 @@ function App({ client = apiClient }: AppProps) {
                     <RefreshCw size={14} aria-hidden="true" />
                   )}
                   {visibleApiState.status === 'loading'
-                    ? 'Loading…'
+                    ? isCreatingApiSession
+                      ? 'Creating…'
+                      : 'Loading…'
                     : visibleApiState.status === 'error'
                       ? 'Retry'
                       : 'Load mock session'}
                 </button>
               </div>
             </section>
-            <ToolApprovalDemo />
+            {mode === 'live' ? (
+              <ApprovalDecisionDialog request={pendingApproval} client={client} />
+            ) : (
+              <ToolApprovalDemo />
+            )}
+            {mode !== 'mock' && (
+              <WorkflowProgress steps={workflowSteps} sessionActive={isSessionActive ?? false} />
+            )}
             <ContextSourcesPanel
               sources={session?.contextPanel.sources ?? []}
               onToggleSource={setContextSourceEnabled}
@@ -513,16 +806,33 @@ function App({ client = apiClient }: AppProps) {
                 </div>
               </div>
               <p className="panel-description">
-                Contract capability routes. Methods, paths, and schemas require backend validation
-                before implementation.
+                Overview of backend capabilities across live, mock-only, blocked, and degraded
+                integrations. Live session lifecycle, SSE replay, health, and audio/text pipeline
+                routes are integrated. Approval decisions can be submitted from the live dialog, but
+                workflow/executor integration and rejection safety remain unverified.
               </p>
               <ul className="api-route-list">
-                {apiRouteOverview.map((route) => (
-                  <li key={route}>
-                    <span>{route}</span>
-                    <span className="api-route-status">proposed — pending backend validation</span>
-                  </li>
-                ))}
+                {apiRouteOverview.map((route) => {
+                  const cap = apiCapabilities.find((c) => c.name === route);
+                  const statusKind = cap?.status ?? 'mock-only';
+                  const statusLabel = cap?.statusLabel ?? 'Mock-only';
+                  return (
+                    <li key={route} className="capability-item">
+                      <div className="capability-header">
+                        <span className="capability-name">{route}</span>
+                        <span
+                          className={`capability-badge capability-badge-${statusKind}`}
+                          data-status={statusKind}
+                          aria-label={`Status: ${statusLabel}`}
+                        >
+                          {statusLabel}
+                        </span>
+                      </div>
+                      <span className="api-route-status">{apiRouteStatuses[route]}</span>
+                      {cap?.reason && <span className="capability-reason">{cap.reason}</span>}
+                    </li>
+                  );
+                })}
               </ul>
             </section>
             <section className="privacy-card">

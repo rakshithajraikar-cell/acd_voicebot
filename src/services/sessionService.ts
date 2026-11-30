@@ -8,7 +8,7 @@ import {
 import type { CaptureLifecycleEvent, ContextSource, Session } from '../models/session';
 
 export type SessionServiceError = Readonly<{
-  code: 'not-found' | 'invalid-state' | 'invalid-title';
+  code: 'not-found' | 'invalid-state' | 'invalid-title' | 'backend-error';
   message: string;
 }>;
 

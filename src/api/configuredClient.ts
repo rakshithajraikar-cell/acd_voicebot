@@ -5,6 +5,7 @@ type ClientEnvironment = Readonly<{
   VITE_API_CLIENT_MODE?: string;
   VITE_API_BASE_URL?: string;
   VITE_API_MOCK_SCENARIO?: string;
+  VITE_API_BACKEND_MOCK_REPLAY?: string;
 }>;
 
 function isMockScenario(value: string): value is MockApiScenario {
@@ -21,8 +22,17 @@ export function resolveApiClientConfiguration(
   environment: ClientEnvironment,
 ): ApiClientConfiguration {
   const mode = environment.VITE_API_CLIENT_MODE ?? 'mock';
-  if (mode === 'http') {
+  if (mode === 'live') {
     return { mode, baseUrl: environment.VITE_API_BASE_URL };
+  }
+  if (mode === 'backend-mock') {
+    const replayScenario = environment.VITE_API_BACKEND_MOCK_REPLAY;
+    if (replayScenario !== undefined && replayScenario !== 'disconnect-once') {
+      throw new Error(`Unsupported VITE_API_BACKEND_MOCK_REPLAY: ${replayScenario}`);
+    }
+    return replayScenario === 'disconnect-once'
+      ? { mode, simulateDisconnectReplay: true }
+      : { mode };
   }
   if (mode !== 'mock') {
     throw new Error(`Unsupported VITE_API_CLIENT_MODE: ${mode}`);
