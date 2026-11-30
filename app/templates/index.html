@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Voice Co-Pilot | Backend & Sessions Console (Week 3)</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg-primary: #0f172a;
+            --bg-secondary: #1e293b;
+            --bg-card: #1e293b;
+            --text-main: #f8fafc;
+            --text-muted: #94a3b8;
+            --accent-green: #10b981;
+            --accent-green-bg: rgba(16, 185, 129, 0.15);
+            --accent-blue: #3b82f6;
+            --accent-purple: #8b5cf6;
+            --accent-amber: #f59e0b;
+            --accent-red: #ef4444;
+            --border-color: #334155;
+            --code-bg: #0b1120;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background-color: var(--bg-primary);
+            color: var(--text-main);
+            line-height: 1.5;
+            padding: 2rem 1.5rem;
+        }
+
+        .container {
+            max-width: 1240px;
+            margin: 0 auto;
+        }
+
+        header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid var(--border-color);
+            padding-bottom: 1.5rem;
+            margin-bottom: 2rem;
+            flex-wrap: wrap;
+            gap: 1rem;
+        }
+
+        .title-group h1 {
+            font-size: 1.85rem;
+            font-weight: 700;
+            letter-spacing: -0.02em;
+        }
+
+        .title-group p {
+            color: var(--text-muted);
+            font-size: 0.95rem;
+            margin-top: 0.25rem;
+        }
+
+        .badge-bar {
+            display: flex;
+            gap: 0.75rem;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+
+        .badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.4rem;
+            padding: 0.35rem 0.75rem;
+            border-radius: 9999px;
+            font-size: 0.85rem;
+            font-weight: 600;
+        }
+
+        .badge-green {
+            background: var(--accent-green-bg);
+            color: var(--accent-green);
+            border: 1px solid rgba(16, 185, 129, 0.4);
+        }
+
+        .badge-blue {
+            background: rgba(59, 130, 246, 0.15);
+            color: var(--accent-blue);
+            border: 1px solid rgba(59, 130, 246, 0.4);
+        }
+
+        .badge-purple {
+            background: rgba(139, 92, 246, 0.15);
+            color: var(--accent-purple);
+            border: 1px solid rgba(139, 92, 246, 0.4);
+        }
+
+        .badge-amber {
+            background: rgba(245, 158, 11, 0.15);
+            color: var(--accent-amber);
+            border: 1px solid rgba(245, 158, 11, 0.4);
+        }
+
+        .pulse-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background-color: var(--accent-green);
+            box-shadow: 0 0 8px var(--accent-green);
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.5; transform: scale(0.85); }
+        }
+
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+            gap: 1.5rem;
+            margin-bottom: 2rem;
+        }
+
+        .card {
+            background-color: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 1.5rem;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+        }
+
+        .card h2 {
+            font-size: 1.15rem;
+            margin-bottom: 1rem;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .status-row {
+            display: flex;
+            justify-content: space-between;
+            padding: 0.55rem 0;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+            font-size: 0.88rem;
+        }
+
+        .status-row:last-child {
+            border-bottom: none;
+        }
+
+        .status-label {
+            color: var(--text-muted);
+        }
+
+        .status-value {
+            font-family: 'JetBrains Mono', monospace;
+            font-weight: 500;
+        }
+
+        .btn {
+            background-color: var(--accent-blue);
+            color: white;
+            border: none;
+            border-radius: 6px;
+            padding: 0.55rem 0.9rem;
+            font-size: 0.825rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            display: inline-flex;
+            align-items: center;
+            gap: 0.4rem;
+        }
+
+        .btn:hover {
+            filter: brightness(1.15);
+        }
+
+        .btn-success { background-color: var(--accent-green); }
+        .btn-purple { background-color: var(--accent-purple); }
+        .btn-amber { background-color: var(--accent-amber); }
+        .btn-danger { background-color: var(--accent-red); }
+        .btn-outline {
+            background: transparent;
+            border: 1px solid var(--border-color);
+            color: var(--text-main);
+        }
+        .btn-outline:hover {
+            background: rgba(255, 255, 255, 0.05);
+        }
+
+        .controls {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.5rem;
+            margin-top: 1rem;
+        }
+
+        pre {
+            background-color: var(--code-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 1rem;
+            overflow-x: auto;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.82rem;
+            color: #38bdf8;
+            max-height: 270px;
+        }
+
+        .stream-box {
+            color: #a7f3d0;
+            max-height: 270px;
+        }
+
+        .links-bar {
+            display: flex;
+            gap: 1rem;
+            margin-top: 1rem;
+            flex-wrap: wrap;
+        }
+
+        .link-item {
+            color: var(--accent-blue);
+            text-decoration: none;
+            font-size: 0.88rem;
+            font-weight: 500;
+        }
+
+        .link-item:hover {
+            text-decoration: underline;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <div class="title-group">
+                <h1>AI Voice Co-Pilot Backend (Week 3)</h1>
+                <p>W5 Week 3: Module Gateways, Event Replay, Local Auth Boundary & Rate Limiting</p>
+            </div>
+            <div class="badge-bar">
+                <div class="badge badge-green">
+                    <span class="pulse-dot"></span>
+                    <span id="health-badge">HEALTH CHECK: PASSED</span>
+                </div>
+                <div class="badge badge-blue">
+                    <span>MOCK MODE: ACTIVE</span>
+                </div>
+                <div class="badge badge-amber">
+                    <span>LOCAL AUTH: ACTIVE</span>
+                </div>
+                <div class="badge badge-purple">
+                    <span id="sse-badge">SSE: DISCONNECTED</span>
+                </div>
+            </div>
+        </header>
+
+        <div class="grid">
+            <!-- Aggregated Health & Gateway Status -->
+            <div class="card">
+                <h2>Module Gateways & Health</h2>
+                <div class="status-row">
+                    <span class="status-label">Audio Gateway:</span>
+                    <span class="status-value" style="color: var(--accent-green);" id="gw-audio">healthy (16kHz PCM)</span>
+                </div>
+                <div class="status-row">
+                    <span class="status-label">Transcription Gateway:</span>
+                    <span class="status-value" style="color: var(--accent-green);" id="gw-stt">healthy (whisper-mock)</span>
+                </div>
+                <div class="status-row">
+                    <span class="status-label">Reasoning Gateway:</span>
+                    <span class="status-value" style="color: var(--accent-green);" id="gw-reasoning">healthy (gemini-flash)</span>
+                </div>
+                <div class="status-row">
+                    <span class="status-label">Workflow & Approvals:</span>
+                    <span class="status-value" style="color: var(--accent-green);" id="gw-workflow">healthy (policy-matrix)</span>
+                </div>
+                <div class="status-row">
+                    <span class="status-label">Local Auth Boundary:</span>
+                    <span class="status-value" style="color: var(--accent-green);">enforced (127.0.0.1)</span>
+                </div>
+                <div class="status-row">
+                    <span class="status-label">Rate Limiter:</span>
+                    <span class="status-value">120 requests / min</span>
+                </div>
+                <div class="links-bar">
+                    <a class="link-item" href="/docs" target="_blank">Swagger OpenAPI Docs &rarr;</a>
+                    <a class="link-item" href="/health" target="_blank">/health</a>
+                    <a class="link-item" href="/ready" target="_blank">/ready</a>
+                    <a class="link-item" href="/api/v1/health/aggregate" target="_blank">/health/aggregate</a>
+                </div>
+            </div>
+
+            <!-- Pipeline Orchestrator & Week 3 Controls -->
+            <div class="card">
+                <h2>Multi-Module Pipeline & Actions</h2>
+                <div class="status-row">
+                    <span class="status-label">Session ID:</span>
+                    <span class="status-value" id="active-session-id">None (Click Create)</span>
+                </div>
+                <div class="status-row">
+                    <span class="status-label">Current State:</span>
+                    <span class="status-value" id="active-session-state">-</span>
+                </div>
+                <div class="status-row">
+                    <span class="status-label">Events Count (with Seq):</span>
+                    <span class="status-value" id="active-event-count">0</span>
+                </div>
+                <div class="status-row">
+                    <span class="status-label">Last Pending Action ID:</span>
+                    <span class="status-value" id="pending-action-id" style="color: var(--accent-amber);">None</span>
+                </div>
+
+                <div class="controls">
+                    <button class="btn btn-success" onclick="createSession()">1. Create Session</button>
+                    <button class="btn" onclick="executeCommand('resume')">2. Resume / Activate</button>
+                    <button class="btn btn-purple" onclick="runPipeline('Explain lecture key concepts')">3. Run Pipeline (E2E)</button>
+                    <button class="btn btn-amber" onclick="triggerLevelCApproval()">4. Test Approval Gate (Risk C)</button>
+                    <button class="btn btn-success" id="btn-approve" style="display:none;" onclick="approvePendingAction()">Approve Action</button>
+                    <button class="btn btn-outline" onclick="replaySessionEvents()">5. Replay Events (seq &ge; 1)</button>
+                    <button class="btn btn-outline" onclick="executeCommand('pause')">Pause</button>
+                    <button class="btn btn-danger" onclick="executeCommand('stop')">Stop</button>
+                    <button class="btn btn-outline" onclick="simulateExternalReject()">Test Auth 403</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="grid">
+            <!-- Real-Time SSE Stream Display with Sequence Numbers -->
+            <div class="card">
+                <h2>Live Event Stream (SSE with Monotonic 'id: seq')</h2>
+                <pre id="sse-stream-output" class="stream-box">// Real-time events received via Server-Sent Events with sequence tracking will stream here...
+// When a session is created, the browser connects to /events/stream in real-time.</pre>
+            </div>
+
+            <!-- API Response & Typed Error Envelopes -->
+            <div class="card">
+                <h2>API Response & Envelope Stream</h2>
+                <pre id="console-output">// Pipeline outputs and typed error envelopes will appear here...</pre>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let currentSessionId = null;
+        let eventSource = null;
+        let lastActionId = null;
+
+        function logOutput(title, data) {
+            const el = document.getElementById("console-output");
+            const timestamp = new Date().toLocaleTimeString();
+            el.textContent = `[${timestamp}] ${title}\n` + JSON.stringify(data, null, 2) + "\n\n" + el.textContent;
+        }
+
+        function logStreamEvent(eventObj) {
+            const el = document.getElementById("sse-stream-output");
+            const timestamp = new Date().toLocaleTimeString();
+            el.textContent = `[${timestamp}] STREAM EVENT (seq=${eventObj.seq || '-'}): ${eventObj.event_type}\n` + JSON.stringify(eventObj, null, 2) + "\n\n" + el.textContent;
+        }
+
+        function connectSSE(sessionId) {
+            if (eventSource) {
+                eventSource.close();
+            }
+            const sseBadge = document.getElementById("sse-badge");
+            sseBadge.textContent = "SSE: CONNECTING...";
+            sseBadge.style.color = "#f59e0b";
+
+            eventSource = new EventSource(`/api/v1/sessions/${sessionId}/events/stream`);
+
+            eventSource.addEventListener("session_event", (e) => {
+                const data = JSON.parse(e.data);
+                logStreamEvent(data);
+                const currentCount = parseInt(document.getElementById("active-event-count").textContent || "0");
+                document.getElementById("active-event-count").textContent = currentCount + 1;
+            });
+
+            eventSource.onopen = () => {
+                sseBadge.textContent = "SSE: STREAMING LIVE";
+                sseBadge.style.color = "#10b981";
+            };
+
+            eventSource.onerror = () => {
+                sseBadge.textContent = "SSE: RETRYING...";
+                sseBadge.style.color = "#f59e0b";
+            };
+        }
+
+        async function createSession() {
+            try {
+                const res = await fetch("/api/v1/sessions", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        user_id: "student-dev-01",
+                        metadata: { source: "web-dashboard", mode: "mock-week3" }
+                    })
+                });
+                const data = await res.json();
+                currentSessionId = data.session_id;
+                document.getElementById("active-session-id").textContent = currentSessionId;
+                document.getElementById("active-session-state").textContent = data.state;
+                document.getElementById("active-event-count").textContent = data.event_count;
+                logOutput("SUCCESS: Session Created", data);
+
+                // Connect SSE stream for this session
+                connectSSE(currentSessionId);
+            } catch (err) {
+                logOutput("ERROR creating session", err.toString());
+            }
+        }
+
+        async function executeCommand(cmd) {
+            if (!currentSessionId) {
+                alert("Please click '1. Create Session' first!");
+                return;
+            }
+            try {
+                const res = await fetch(`/api/v1/sessions/${currentSessionId}/${cmd}`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        reason: `User clicked ${cmd} in Web Console`
+                    })
+                });
+                const data = await res.json();
+                if (res.ok) {
+                    document.getElementById("active-session-state").textContent = data.state;
+                    logOutput(`SUCCESS: Command '${cmd}' (idempotent=${data.command_idempotent})`, data);
+                } else {
+                    logOutput(`TYPED ERROR ENVELOPE: Command '${cmd}' Failed`, data);
+                }
+            } catch (err) {
+                logOutput(`ERROR executing ${cmd}`, err.toString());
+            }
+        }
+
+        async function runPipeline(queryText) {
+            if (!currentSessionId) {
+                alert("Please click '1. Create Session' first!");
+                return;
+            }
+            try {
+                const res = await fetch(`/api/v1/sessions/${currentSessionId}/pipeline/run`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        input_text: queryText || "Explain the concept of voice co-pilot orchestration."
+                    })
+                });
+                const data = await res.json();
+                logOutput("PIPELINE RESULT: Audio -> STT -> Reasoning -> Workflow", data);
+            } catch (err) {
+                logOutput("ERROR executing pipeline", err.toString());
+            }
+        }
+
+        async function triggerLevelCApproval() {
+            if (!currentSessionId) {
+                alert("Please click '1. Create Session' first!");
+                return;
+            }
+            try {
+                const res = await fetch(`/api/v1/sessions/${currentSessionId}/pipeline/run`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        input_text: "Export notes to pdf file",
+                        risk_override: "C"
+                    })
+                });
+                const data = await res.json();
+                if (data.status === "waiting_approval") {
+                    lastActionId = data.workflow.action_id;
+                    document.getElementById("pending-action-id").textContent = lastActionId;
+                    document.getElementById("btn-approve").style.display = "inline-flex";
+                    logOutput("APPROVAL GATE HELD: Action paused for Human Approval", data);
+                } else {
+                    logOutput("PIPELINE RESULT", data);
+                }
+            } catch (err) {
+                logOutput("ERROR triggering approval gate", err.toString());
+            }
+        }
+
+        async function approvePendingAction() {
+            if (!lastActionId) {
+                alert("No pending action waiting for approval!");
+                return;
+            }
+            try {
+                const res = await fetch("/api/v1/approvals", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        action_id: lastActionId,
+                        approved: true,
+                        reason: "User confirmed approval on Web Console"
+                    })
+                });
+                const data = await res.json();
+                document.getElementById("pending-action-id").textContent = "Approved & Executed";
+                document.getElementById("btn-approve").style.display = "none";
+                logOutput("HUMAN APPROVAL GRANTED: Action Executed", data);
+            } catch (err) {
+                logOutput("ERROR approving action", err.toString());
+            }
+        }
+
+        async function replaySessionEvents() {
+            if (!currentSessionId) {
+                alert("Please click '1. Create Session' first!");
+                return;
+            }
+            try {
+                const res = await fetch(`/api/v1/sessions/${currentSessionId}/events/replay?from_seq=1&limit=50`);
+                const data = await res.json();
+                logOutput("GAPLESS ORDERED EVENT REPLAY (from_seq=1):", data);
+            } catch (err) {
+                logOutput("ERROR replaying events", err.toString());
+            }
+        }
+
+        async function simulateExternalReject() {
+            try {
+                const res = await fetch("/api/v1/sessions", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "X-Simulate-External-Client": "198.51.100.42"
+                    },
+                    body: JSON.stringify({ user_id: "intruder" })
+                });
+                const data = await res.json();
+                logOutput("LOCAL AUTH REJECTION TEST (Expect 403 Typed Envelope):", data);
+            } catch (err) {
+                logOutput("ERROR testing local auth", err.toString());
+            }
+        }
+
+        // Live aggregated health poll on page load
+        fetch("/ready")
+            .then(res => res.json())
+            .then(data => {
+                if (data.ready) {
+                    document.getElementById("health-badge").textContent = "HEALTH: ALL GATEWAYS OK";
+                }
+            });
+    </script>
+</body>
+</html>
