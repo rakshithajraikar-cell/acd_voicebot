@@ -9,6 +9,7 @@ from fastapi import APIRouter, Request, Query, Header, status
 from pydantic import BaseModel, Field
 
 from app.gateways.pipeline import pipeline_orchestrator
+from app.gateways.workflow import workflow_gateway
 from app.repositories.session_repo import session_repository
 
 router = APIRouter(prefix="/api/v1", tags=["Module Pipeline Orchestrator"])

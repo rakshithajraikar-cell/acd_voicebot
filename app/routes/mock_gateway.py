@@ -10,6 +10,8 @@ from pydantic import BaseModel, Field
 
 from app.models.session import SessionResponse
 from app.repositories.session_repo import session_repository
+from app.gateways.workflow import workflow_gateway
+from app.gateways.workflow import workflow_gateway
 
 router = APIRouter(prefix="/api/v1", tags=["Mock Gateway (Contract Endpoints)"])
 
@@ -168,22 +170,30 @@ async def submit_context(req: ContextSubmitRequest) -> ContextSubmitResponse:
     summary="Execute Controlled Tool Action",
     description="Matches Document 04 contract for POST /api/v1/tools/execute with safety checks.",
 )
-async def execute_tool(req: ToolExecuteRequest) -> ToolExecuteResponse:
-    # Category C & D actions require human approval per PRD Section 18
-    requires_approval = req.risk_level.upper() in {"C", "D"}
-
-    if requires_approval:
+async def execute_tool(req: ToolExecuteRequest, request: Request) -> ToolExecuteResponse:
+    corr_id = getattr(request.state, "correlation_id", None)
+    result = await workflow_gateway.execute_or_gate(
+        session_id=req.session_id or "session-direct",
+        tool_name=req.tool_name,
+        parameters=req.parameters,
+        risk_level=req.risk_level,
+        correlation_id=corr_id,
+    )
+    if result.get("approval_required"):
         return ToolExecuteResponse(
             tool_name=req.tool_name,
             status="pending_approval",
-            result={"message": f"Action '{req.tool_name}' classified as Level {req.risk_level} requires human authorization."},
+            result={
+                "message": f"Action '{req.tool_name}' classified as Level {req.risk_level} requires human authorization.",
+                "action_id": result["action_id"],
+            },
             approval_required=True,
         )
 
     return ToolExecuteResponse(
         tool_name=req.tool_name,
         status="executed",
-        result={"output": f"Controlled execution of '{req.tool_name}' completed successfully."},
+        result=result.get("result", {}),
         approval_required=False,
     )
 
@@ -194,12 +204,28 @@ async def execute_tool(req: ToolExecuteRequest) -> ToolExecuteResponse:
     summary="Submit Human Approval Decision",
     description="Matches Document 04 contract for POST /api/v1/approvals.",
 )
-async def submit_approval(req: ApprovalSubmitRequest) -> ApprovalSubmitResponse:
-    action_status = "approved_and_executed" if req.approved else "rejected_by_user"
-    return ApprovalSubmitResponse(
+async def submit_approval(req: ApprovalSubmitRequest, request: Request) -> ApprovalSubmitResponse:
+    corr_id = getattr(request.state, "correlation_id", None)
+    result = await workflow_gateway.resolve_approval(
         action_id=req.action_id,
-        status=action_status,
-        message=f"Human-in-the-loop decision recorded: {action_status}.",
+        approved=req.approved,
+        reason=req.reason,
+        correlation_id=corr_id,
+    )
+    if req.session_id:
+        try:
+            await session_repository.add_event(
+                session_id=req.session_id,
+                event_type="approval_resolved",
+                payload=result,
+            )
+        except Exception:
+            pass
+
+    return ApprovalSubmitResponse(
+        action_id=result["action_id"],
+        status=result["status"],
+        message=result["message"],
     )
 
 

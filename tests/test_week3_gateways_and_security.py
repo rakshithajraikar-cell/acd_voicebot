@@ -16,14 +16,17 @@ from fastapi.testclient import TestClient
 
 from app.config import settings
 from app.core.security import rate_limiter
+from app.gateways.workflow import workflow_gateway
 
 
 @pytest.fixture(autouse=True)
 def reset_rate_limiter():
-    """Resets the rate limiter client tracking before each test."""
+    """Resets the rate limiter and workflow gateway tracking before each test."""
     rate_limiter.reset()
+    workflow_gateway.reset()
     yield
     rate_limiter.reset()
+    workflow_gateway.reset()
 
 
 def test_end_to_end_module_pipeline_flow(client: TestClient):
@@ -72,10 +75,13 @@ def test_end_to_end_module_pipeline_flow(client: TestClient):
 
 
 def test_pipeline_approval_gate_on_risk_level_c(client: TestClient):
-    """Verifies that Risk Level C holds the workflow at the Human Approval Gate."""
+    """Verifies that Risk Level C holds the workflow at the Human Approval Gate and executes upon approval."""
     create_res = client.post("/api/v1/sessions", json={})
     session_id = create_res.json()["session_id"]
     client.post(f"/api/v1/sessions/{session_id}/transition", json={"target_state": "active"})
+
+    # Pre-condition: Execution count is 0
+    assert workflow_gateway.get_execution_count("file_export") == 0
 
     # Query triggering file export (Level C risk)
     run_res = client.post(
@@ -91,6 +97,9 @@ def test_pipeline_approval_gate_on_risk_level_c(client: TestClient):
     assert workflow["risk_level"] == "C"
     action_id = workflow["action_id"]
 
+    # Still 0 executions while waiting for approval
+    assert workflow_gateway.get_execution_count("file_export") == 0
+
     # Human approves action
     approval_res = client.post(
         "/api/v1/approvals",
@@ -99,6 +108,57 @@ def test_pipeline_approval_gate_on_risk_level_c(client: TestClient):
     assert approval_res.status_code == 200
     approval_data = approval_res.json()
     assert approval_data["status"] == "approved_and_executed"
+
+    # Execution count MUST be 1 after approval
+    assert workflow_gateway.get_execution_count("file_export") == 1
+
+
+def test_pipeline_rejection_safety_yields_zero_execution(client: TestClient):
+    """Rejection Safety Assertion: Rejecting an action (approved=False) MUST yield an
+    execution count of ZERO against the mock execution engine.
+    """
+    create_res = client.post("/api/v1/sessions", json={})
+    session_id = create_res.json()["session_id"]
+    client.post(f"/api/v1/sessions/{session_id}/transition", json={"target_state": "active"})
+
+    # Trigger Level C risk action held at Approval Gate
+    run_res = client.post(
+        f"/api/v1/sessions/{session_id}/pipeline/run",
+        json={"input_text": "Export notes to pdf", "risk_override": "C"},
+    )
+    assert run_res.status_code == 200
+    data = run_res.json()
+    assert data["status"] == "waiting_approval"
+    action_id = data["workflow"]["action_id"]
+
+    # Pre-condition check: Zero tool executions before human decision
+    assert workflow_gateway.get_execution_count() == 0
+    assert workflow_gateway.get_execution_count("file_export") == 0
+
+    # User explicitly rejects the action via /api/v1/approvals
+    reject_res = client.post(
+        "/api/v1/approvals",
+        json={
+            "session_id": session_id,
+            "action_id": action_id,
+            "approved": False,
+            "reason": "Denied by security policy",
+        },
+    )
+    assert reject_res.status_code == 200
+    reject_data = reject_res.json()
+    assert reject_data["action_id"] == action_id
+    assert reject_data["status"] == "rejected_by_user"
+    assert "cancelled" in reject_data["message"].lower() or "rejected" in reject_data["message"].lower()
+
+    # REJECTION SAFETY ASSERTION: Execution count against mock execution engine MUST STILL BE ZERO!
+    assert workflow_gateway.get_execution_count() == 0
+    assert workflow_gateway.get_execution_count("file_export") == 0
+
+    # Verify WorkflowGateway internal state reflects rejection and cancellation
+    pending_record = workflow_gateway._pending_approvals[action_id]
+    assert pending_record["status"] == "rejected_by_user"
+    assert pending_record["tool_status"] == "cancelled"
 
 
 def test_event_replay_monotonic_and_gapless(client: TestClient):
