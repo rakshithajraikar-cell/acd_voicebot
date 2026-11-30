@@ -73,6 +73,34 @@ class ApprovalSubmitResponse(BaseModel):
     message: str
 
 
+class VoiceTranscribeRequest(BaseModel):
+    session_id: Optional[str] = None
+    audio_base64: Optional[str] = Field(default=None, description="Base64 encoded audio bytes")
+    language: Optional[str] = Field(default="en", description="Spoken language")
+
+
+class VoiceTranscribeResponse(BaseModel):
+    session_id: Optional[str] = None
+    transcript: str
+    confidence: float = 0.985
+    latency_ms: float = 85.0
+
+
+class AgentPlanRequest(BaseModel):
+    session_id: Optional[str] = None
+    user_request: str = Field(..., description="User query or goal to plan")
+    context_id: Optional[str] = Field(default="context-001", description="Context reference")
+
+
+class AgentPlanResponse(BaseModel):
+    plan_id: str
+    user_request: str
+    steps: List[str]
+    suggested_tool: Optional[str] = None
+    risk_level: str = "B"
+    requires_approval: bool = False
+
+
 # -------------------------------------------------------------
 # Endpoints
 # -------------------------------------------------------------
@@ -172,4 +200,54 @@ async def submit_approval(req: ApprovalSubmitRequest) -> ApprovalSubmitResponse:
         action_id=req.action_id,
         status=action_status,
         message=f"Human-in-the-loop decision recorded: {action_status}.",
+    )
+
+
+@router.post(
+    "/voice/transcribe",
+    response_model=VoiceTranscribeResponse,
+    summary="Convert Voice Audio to Text",
+    description="Matches Document 04 contract for POST /api/v1/voice/transcribe.",
+)
+async def voice_transcribe(req: VoiceTranscribeRequest) -> VoiceTranscribeResponse:
+    transcript = "Summarize the key mathematical formulas on the active slide."
+    if req.session_id:
+        try:
+            await session_repository.add_event(
+                session_id=req.session_id,
+                event_type="transcription_completed",
+                payload={"transcript": transcript, "confidence": 0.985},
+            )
+        except Exception:
+            pass
+
+    return VoiceTranscribeResponse(
+        session_id=req.session_id,
+        transcript=transcript,
+        confidence=0.985,
+        latency_ms=85.0,
+    )
+
+
+@router.post(
+    "/agent/plan",
+    response_model=AgentPlanResponse,
+    summary="Generate Agent Action Plan",
+    description="Matches Document 04 contract for POST /api/v1/agent/plan.",
+)
+async def agent_plan(req: AgentPlanRequest) -> AgentPlanResponse:
+    plan_id = "plan-001"
+    steps = [
+        "1. Observe visible code and application state",
+        f"2. Analyze query: '{req.user_request}'",
+        "3. Synthesize explanation and check safety policy",
+        "4. Return verified response to user",
+    ]
+    return AgentPlanResponse(
+        plan_id=plan_id,
+        user_request=req.user_request,
+        steps=steps,
+        suggested_tool="context_search",
+        risk_level="A",
+        requires_approval=False,
     )

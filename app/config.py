@@ -46,8 +46,30 @@ class Settings(BaseSettings):
         description="Maximum allowed request payload size in bytes"
     )
 
+    # Week 3: Local Authorization Boundary & Rate Limiting
+    RATE_LIMIT_PER_MINUTE: int = Field(
+        default=120,
+        description="Maximum requests permitted per minute per client"
+    )
+    LOCAL_AUTH_ENABLED: bool = Field(
+        default=True,
+        description="Whether to enforce the local desktop authorization boundary"
+    )
+    LOCAL_AUTH_TOKEN: Optional[str] = Field(
+        default=None,
+        description="Optional shared token for local API authorization"
+    )
+    ALLOWED_LOCAL_HOSTS: List[str] = ["127.0.0.1", "localhost", "::1", "testclient"]
+
     # CORS
     ALLOWED_ORIGINS: List[str] = ["*"]
+
+    @field_validator("RATE_LIMIT_PER_MINUTE")
+    @classmethod
+    def validate_rate_limit(cls, v: int) -> int:
+        if v < 1:
+            raise ValueError(f"RATE_LIMIT_PER_MINUTE must be >= 1, got {v}")
+        return v
 
     @field_validator("PORT")
     @classmethod

@@ -140,3 +140,30 @@ class PayloadTooLargeError(AppException):
                 "received_bytes": received_bytes,
             },
         )
+
+
+class ForbiddenError(AppException):
+    """Raised when request violates local authorization boundary."""
+    def __init__(self, message_safe_for_user: str = "Access denied by local authorization boundary.", details: Optional[Dict[str, Any]] = None):
+        super().__init__(
+            message_safe_for_user=message_safe_for_user,
+            code="LOCAL_AUTH_FORBIDDEN",
+            status_code=403,
+            retryable=False,
+            details=details or {},
+        )
+
+
+class RateLimitExceededError(AppException):
+    """Raised when request rate exceeds configured limit."""
+    def __init__(self, limit: int, retry_after: int = 60):
+        super().__init__(
+            message_safe_for_user=f"Rate limit of {limit} requests per minute exceeded. Please retry after {retry_after} seconds.",
+            code="RATE_LIMIT_EXCEEDED",
+            status_code=429,
+            retryable=True,
+            details={
+                "limit_per_minute": limit,
+                "retry_after_seconds": retry_after,
+            },
+        )

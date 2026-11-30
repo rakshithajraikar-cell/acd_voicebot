@@ -17,6 +17,7 @@ from app.models.session import (
 from app.models.events import (
     MockEventCreateRequest,
     MockEventResponse,
+    EventReplayResponse,
 )
 from app.repositories.session_repo import session_repository
 
@@ -190,32 +191,72 @@ async def list_session_events(session_id: str) -> List[MockEventResponse]:
 
 
 @router.get(
+    "/{session_id}/events/replay",
+    response_model=EventReplayResponse,
+    summary="Replay Session Events Without Gaps or Duplicates",
+    description="Replays ordered events for a session starting from sequence number without gaps or duplicates.",
+)
+async def replay_session_events(
+    session_id: str,
+    from_seq: int = Query(1, ge=1, description="Starting sequence number (inclusive)"),
+    limit: int = Query(50, ge=1, le=200, description="Maximum events to return"),
+) -> EventReplayResponse:
+    events, total, has_more = await session_repository.replay_events(
+        session_id=session_id, from_seq=from_seq, limit=limit
+    )
+    return EventReplayResponse(
+        session_id=session_id,
+        from_seq=from_seq,
+        count=len(events),
+        total_events=total,
+        has_more=has_more,
+        events=events,
+    )
+
+
+@router.get(
     "/{session_id}/events/stream",
-    summary="Server-Sent Events (SSE) Event Streaming Endpoint",
-    description="Streams session events in chronological order in real-time via Server-Sent Events (SSE).",
+    summary="Server-Sent Events (SSE) Event Streaming & Reconnect Endpoint",
+    description="Streams session events in chronological order with Last-Event-ID / from_seq reconnect support.",
     response_class=StreamingResponse,
 )
 async def stream_session_events(
     session_id: str,
     req: Request,
     live: bool = Query(True, description="If true, keeps stream open for real-time events. If false, streams recorded events and terminates."),
+    from_seq: Optional[int] = Query(None, description="Starting sequence number to replay"),
+    last_event_id: Optional[str] = Header(None, alias="Last-Event-ID"),
 ):
-    """Server-Sent Events (SSE) streaming endpoint."""
+    """Server-Sent Events (SSE) streaming endpoint with reconnect."""
     record = await session_repository.get_session(session_id)
+
+    # Determine starting sequence number for reconnect
+    start_seq = 1
+    if from_seq is not None:
+        start_seq = max(1, from_seq)
+    elif last_event_id:
+        try:
+            start_seq = int(last_event_id) + 1
+        except ValueError:
+            start_seq = 1
 
     async def event_generator() -> AsyncGenerator[str, None]:
         queue = session_repository.subscribe_events(session_id)
         try:
-            # 1. Stream all past historical events first in chronological order
-            for past_event in record.events:
+            # 1. Stream all past historical events >= start_seq in chronological order
+            past_events = [e for e in record.events if e.seq >= start_seq]
+            past_events.sort(key=lambda e: e.seq)
+
+            for past_event in past_events:
                 event_dict = {
                     "event_id": past_event.event_id,
+                    "seq": past_event.seq,
                     "session_id": past_event.session_id,
                     "event_type": past_event.event_type,
                     "payload": past_event.payload,
                     "timestamp": past_event.timestamp.isoformat(),
                 }
-                yield f"event: session_event\ndata: {json.dumps(event_dict)}\n\n"
+                yield f"id: {past_event.seq}\nevent: session_event\ndata: {json.dumps(event_dict)}\n\n"
 
             if not live:
                 return
@@ -228,12 +269,13 @@ async def stream_session_events(
                     event = await asyncio.wait_for(queue.get(), timeout=2.0)
                     event_dict = {
                         "event_id": event.event_id,
+                        "seq": event.seq,
                         "session_id": event.session_id,
                         "event_type": event.event_type,
                         "payload": event.payload,
                         "timestamp": event.timestamp.isoformat(),
                     }
-                    yield f"event: session_event\ndata: {json.dumps(event_dict)}\n\n"
+                    yield f"id: {event.seq}\nevent: session_event\ndata: {json.dumps(event_dict)}\n\n"
                 except asyncio.TimeoutError:
                     yield ": ping\n\n"
         finally:

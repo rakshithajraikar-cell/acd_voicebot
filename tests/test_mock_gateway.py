@@ -68,3 +68,28 @@ def test_human_approval_submission(client: TestClient):
     data = res.json()
     assert data["action_id"] == "act-999"
     assert data["status"] == "approved_and_executed"
+
+
+def test_voice_transcribe_contract_endpoint(client: TestClient):
+    """POST /api/v1/voice/transcribe matches Document 04 contract."""
+    res = client.post(
+        "/api/v1/voice/transcribe",
+        json={"session_id": "session-mock", "language": "en"},
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert "transcript" in data
+    assert data["confidence"] > 0.9
+
+
+def test_agent_plan_contract_endpoint(client: TestClient):
+    """POST /api/v1/agent/plan matches Document 04 contract."""
+    res = client.post(
+        "/api/v1/agent/plan",
+        json={"user_request": "Find this PDF and summarize it"},
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["plan_id"].startswith("plan-")
+    assert len(data["steps"]) >= 3
+    assert data["requires_approval"] is False

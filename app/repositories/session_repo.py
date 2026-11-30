@@ -39,6 +39,7 @@ class SessionRecord:
         self.updated_at = now
         self.expires_at = expires_at
         self.events: List[MockEventResponse] = []
+        self.next_seq: int = 1
         self.transition_history: List[Dict[str, Any]] = [
             {
                 "from_state": None,
@@ -392,13 +393,31 @@ class InMemorySessionRepository:
 
             return record
 
+    def _record_and_broadcast_event(
+        self,
+        record: SessionRecord,
+        event_type: str,
+        payload: Dict[str, Any],
+    ) -> MockEventResponse:
+        seq = record.next_seq
+        record.next_seq += 1
+        event = MockEventResponse(
+            session_id=record.session_id,
+            seq=seq,
+            event_type=event_type,
+            payload=payload,
+        )
+        record.events.append(event)
+        self._broadcast_event(record.session_id, event)
+        return event
+
     async def add_event(
         self,
         session_id: str,
         event_type: str,
         payload: Dict[str, Any],
     ) -> MockEventResponse:
-        """Adds a mock event to the session and streams it to active subscribers."""
+        """Adds an event to session history with monotonic seq and streams it."""
         async with self._lock:
             record = self._sessions.get(session_id)
             if not record:
@@ -412,17 +431,27 @@ class InMemorySessionRepository:
                     session_id=session_id,
                 )
 
-            event = MockEventResponse(
-                session_id=session_id,
-                event_type=event_type,
-                payload=payload,
-            )
-            record.events.append(event)
             record.updated_at = datetime.now(timezone.utc)
+            return self._record_and_broadcast_event(record, event_type, payload)
 
-            # Broadcast in real-time to SSE subscribers
-            self._broadcast_event(session_id, event)
-            return event
+    async def replay_events(
+        self,
+        session_id: str,
+        from_seq: int = 1,
+        limit: int = 50,
+    ) -> Tuple[List[MockEventResponse], int, bool]:
+        """Retrieves ordered event replay without gaps or duplicates."""
+        async with self._lock:
+            record = self._sessions.get(session_id)
+            if not record:
+                raise SessionNotFoundError(session_id=session_id)
+
+            filtered = [e for e in record.events if e.seq >= from_seq]
+            filtered.sort(key=lambda e: e.seq)
+            total = len(record.events)
+            sliced = filtered[:limit]
+            has_more = len(filtered) > len(sliced)
+            return sliced, total, has_more
 
     def subscribe_events(self, session_id: str) -> asyncio.Queue:
         """Registers a listener queue for real-time event streaming."""

@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>AI Voice Co-Pilot | Backend & Sessions Console (Week 2)</title>
+    <title>AI Voice Co-Pilot | Backend & Sessions Console (Week 3)</title>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
     <style>
         :root {
@@ -37,7 +37,7 @@
         }
 
         .container {
-            max-width: 1180px;
+            max-width: 1240px;
             margin: 0 auto;
         }
 
@@ -53,7 +53,7 @@
         }
 
         .title-group h1 {
-            font-size: 1.75rem;
+            font-size: 1.85rem;
             font-weight: 700;
             letter-spacing: -0.02em;
         }
@@ -99,6 +99,12 @@
             border: 1px solid rgba(139, 92, 246, 0.4);
         }
 
+        .badge-amber {
+            background: rgba(245, 158, 11, 0.15);
+            color: var(--accent-amber);
+            border: 1px solid rgba(245, 158, 11, 0.4);
+        }
+
         .pulse-dot {
             width: 8px;
             height: 8px;
@@ -115,7 +121,7 @@
 
         .grid {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(350px, 1fr));
+            grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
             gap: 1.5rem;
             margin-bottom: 2rem;
         }
@@ -205,18 +211,19 @@
             font-family: 'JetBrains Mono', monospace;
             font-size: 0.82rem;
             color: #38bdf8;
-            max-height: 250px;
+            max-height: 270px;
         }
 
         .stream-box {
             color: #a7f3d0;
-            max-height: 250px;
+            max-height: 270px;
         }
 
         .links-bar {
             display: flex;
             gap: 1rem;
             margin-top: 1rem;
+            flex-wrap: wrap;
         }
 
         .link-item {
@@ -235,8 +242,8 @@
     <div class="container">
         <header>
             <div class="title-group">
-                <h1>AI Voice Co-Pilot Backend (Week 2)</h1>
-                <p>W5 Week 2: Lifecycle, Idempotency, Real-Time Event Streaming & Configuration Checks</p>
+                <h1>AI Voice Co-Pilot Backend (Week 3)</h1>
+                <p>W5 Week 3: Module Gateways, Event Replay, Local Auth Boundary & Rate Limiting</p>
             </div>
             <div class="badge-bar">
                 <div class="badge badge-green">
@@ -246,6 +253,9 @@
                 <div class="badge badge-blue">
                     <span>MOCK MODE: ACTIVE</span>
                 </div>
+                <div class="badge badge-amber">
+                    <span>LOCAL AUTH: ACTIVE</span>
+                </div>
                 <div class="badge badge-purple">
                     <span id="sse-badge">SSE: DISCONNECTED</span>
                 </div>
@@ -253,43 +263,44 @@
         </header>
 
         <div class="grid">
-            <!-- Service Probes & Diagnostics -->
+            <!-- Aggregated Health & Gateway Status -->
             <div class="card">
-                <h2>Service Probes & Limits</h2>
+                <h2>Module Gateways & Health</h2>
                 <div class="status-row">
-                    <span class="status-label">Liveness Status:</span>
-                    <span class="status-value" style="color: var(--accent-green);" id="srv-status">ok</span>
+                    <span class="status-label">Audio Gateway:</span>
+                    <span class="status-value" style="color: var(--accent-green);" id="gw-audio">healthy (16kHz PCM)</span>
                 </div>
                 <div class="status-row">
-                    <span class="status-label">Readiness Status:</span>
-                    <span class="status-value" style="color: var(--accent-green);" id="srv-ready">ready</span>
+                    <span class="status-label">Transcription Gateway:</span>
+                    <span class="status-value" style="color: var(--accent-green);" id="gw-stt">healthy (whisper-mock)</span>
                 </div>
                 <div class="status-row">
-                    <span class="status-label">Payload Size Limit:</span>
-                    <span class="status-value" id="srv-limit">1,048,576 B (1 MB)</span>
+                    <span class="status-label">Reasoning Gateway:</span>
+                    <span class="status-value" style="color: var(--accent-green);" id="gw-reasoning">healthy (gemini-flash)</span>
                 </div>
                 <div class="status-row">
-                    <span class="status-label">Startup Config:</span>
-                    <span class="status-value" style="color: var(--accent-green);">Validated</span>
+                    <span class="status-label">Workflow & Approvals:</span>
+                    <span class="status-value" style="color: var(--accent-green);" id="gw-workflow">healthy (policy-matrix)</span>
                 </div>
                 <div class="status-row">
-                    <span class="status-label">Correlation ID:</span>
-                    <span class="status-value" id="srv-corr">{{ correlation_id }}</span>
+                    <span class="status-label">Local Auth Boundary:</span>
+                    <span class="status-value" style="color: var(--accent-green);">enforced (127.0.0.1)</span>
                 </div>
                 <div class="status-row">
-                    <span class="status-label">Request ID:</span>
-                    <span class="status-value" id="srv-req">{{ request_id }}</span>
+                    <span class="status-label">Rate Limiter:</span>
+                    <span class="status-value">120 requests / min</span>
                 </div>
                 <div class="links-bar">
                     <a class="link-item" href="/docs" target="_blank">Swagger OpenAPI Docs &rarr;</a>
                     <a class="link-item" href="/health" target="_blank">/health</a>
                     <a class="link-item" href="/ready" target="_blank">/ready</a>
+                    <a class="link-item" href="/api/v1/health/aggregate" target="_blank">/health/aggregate</a>
                 </div>
             </div>
 
-            <!-- Active Session Details & Lifecycle -->
+            <!-- Pipeline Orchestrator & Week 3 Controls -->
             <div class="card">
-                <h2>Session Lifecycle & Commands</h2>
+                <h2>Multi-Module Pipeline & Actions</h2>
                 <div class="status-row">
                     <span class="status-label">Session ID:</span>
                     <span class="status-value" id="active-session-id">None (Click Create)</span>
@@ -299,37 +310,40 @@
                     <span class="status-value" id="active-session-state">-</span>
                 </div>
                 <div class="status-row">
-                    <span class="status-label">Last Command Idempotent?</span>
-                    <span class="status-value" id="active-idempotent">-</span>
+                    <span class="status-label">Events Count (with Seq):</span>
+                    <span class="status-value" id="active-event-count">0</span>
                 </div>
                 <div class="status-row">
-                    <span class="status-label">Events Count:</span>
-                    <span class="status-value" id="active-event-count">0</span>
+                    <span class="status-label">Last Pending Action ID:</span>
+                    <span class="status-value" id="pending-action-id" style="color: var(--accent-amber);">None</span>
                 </div>
 
                 <div class="controls">
                     <button class="btn btn-success" onclick="createSession()">1. Create Session</button>
                     <button class="btn" onclick="executeCommand('resume')">2. Resume / Activate</button>
-                    <button class="btn btn-amber" onclick="triggerMockVoiceEvent()">3. Send Voice Event</button>
-                    <button class="btn btn-outline" onclick="executeCommand('pause')">4. Pause (Idempotent)</button>
-                    <button class="btn btn-danger" onclick="executeCommand('stop')">5. Stop (Idempotent)</button>
-                    <button class="btn btn-outline" onclick="testOversizedPayload()">Test Oversized Body</button>
+                    <button class="btn btn-purple" onclick="runPipeline('Explain lecture key concepts')">3. Run Pipeline (E2E)</button>
+                    <button class="btn btn-amber" onclick="triggerLevelCApproval()">4. Test Approval Gate (Risk C)</button>
+                    <button class="btn btn-success" id="btn-approve" style="display:none;" onclick="approvePendingAction()">Approve Action</button>
+                    <button class="btn btn-outline" onclick="replaySessionEvents()">5. Replay Events (seq &ge; 1)</button>
+                    <button class="btn btn-outline" onclick="executeCommand('pause')">Pause</button>
+                    <button class="btn btn-danger" onclick="executeCommand('stop')">Stop</button>
+                    <button class="btn btn-outline" onclick="simulateExternalReject()">Test Auth 403</button>
                 </div>
             </div>
         </div>
 
         <div class="grid">
-            <!-- Real-Time SSE Stream Display -->
+            <!-- Real-Time SSE Stream Display with Sequence Numbers -->
             <div class="card">
-                <h2>Live Event Stream (SSE /text/event-stream)</h2>
-                <pre id="sse-stream-output" class="stream-box">// Real-time events received via Server-Sent Events will stream here...
+                <h2>Live Event Stream (SSE with Monotonic 'id: seq')</h2>
+                <pre id="sse-stream-output" class="stream-box">// Real-time events received via Server-Sent Events with sequence tracking will stream here...
 // When a session is created, the browser connects to /events/stream in real-time.</pre>
             </div>
 
-            <!-- Real-time Console Log -->
+            <!-- API Response & Typed Error Envelopes -->
             <div class="card">
                 <h2>API Response & Envelope Stream</h2>
-                <pre id="console-output">// Command responses and typed error envelopes will appear here...</pre>
+                <pre id="console-output">// Pipeline outputs and typed error envelopes will appear here...</pre>
             </div>
         </div>
     </div>
@@ -337,6 +351,7 @@
     <script>
         let currentSessionId = null;
         let eventSource = null;
+        let lastActionId = null;
 
         function logOutput(title, data) {
             const el = document.getElementById("console-output");
@@ -347,7 +362,7 @@
         function logStreamEvent(eventObj) {
             const el = document.getElementById("sse-stream-output");
             const timestamp = new Date().toLocaleTimeString();
-            el.textContent = `[${timestamp}] STREAM EVENT: ${eventObj.event_type}\n` + JSON.stringify(eventObj, null, 2) + "\n\n" + el.textContent;
+            el.textContent = `[${timestamp}] STREAM EVENT (seq=${eventObj.seq || '-'}): ${eventObj.event_type}\n` + JSON.stringify(eventObj, null, 2) + "\n\n" + el.textContent;
         }
 
         function connectSSE(sessionId) {
@@ -385,7 +400,7 @@
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({
                         user_id: "student-dev-01",
-                        metadata: { source: "web-dashboard", mode: "mock-week2" }
+                        metadata: { source: "web-dashboard", mode: "mock-week3" }
                     })
                 });
                 const data = await res.json();
@@ -393,7 +408,6 @@
                 document.getElementById("active-session-id").textContent = currentSessionId;
                 document.getElementById("active-session-state").textContent = data.state;
                 document.getElementById("active-event-count").textContent = data.event_count;
-                document.getElementById("active-idempotent").textContent = data.command_idempotent ? "YES (Repeated)" : "NO (Fresh)";
                 logOutput("SUCCESS: Session Created", data);
 
                 // Connect SSE stream for this session
@@ -419,7 +433,6 @@
                 const data = await res.json();
                 if (res.ok) {
                     document.getElementById("active-session-state").textContent = data.state;
-                    document.getElementById("active-idempotent").textContent = data.command_idempotent ? "YES (Idempotent replay)" : "NO (Transition applied)";
                     logOutput(`SUCCESS: Command '${cmd}' (idempotent=${data.command_idempotent})`, data);
                 } else {
                     logOutput(`TYPED ERROR ENVELOPE: Command '${cmd}' Failed`, data);
@@ -429,59 +442,116 @@
             }
         }
 
-        async function triggerMockVoiceEvent() {
+        async function runPipeline(queryText) {
             if (!currentSessionId) {
                 alert("Please click '1. Create Session' first!");
                 return;
             }
             try {
-                const res = await fetch(`/api/v1/sessions/${currentSessionId}/mock-event`, {
+                const res = await fetch(`/api/v1/sessions/${currentSessionId}/pipeline/run`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({
-                        event_type: "voice_input",
-                        payload: {
-                            audio_duration_seconds: 3.1,
-                            transcribed_text: "Explain how session streaming works in Week 2",
-                            confidence: 0.99
-                        }
+                        input_text: queryText || "Explain the concept of voice co-pilot orchestration."
                     })
                 });
                 const data = await res.json();
-                if (res.ok) {
-                    logOutput("SUCCESS: Mock Voice Event Created & Broadcasted", data);
+                logOutput("PIPELINE RESULT: Audio -> STT -> Reasoning -> Workflow", data);
+            } catch (err) {
+                logOutput("ERROR executing pipeline", err.toString());
+            }
+        }
+
+        async function triggerLevelCApproval() {
+            if (!currentSessionId) {
+                alert("Please click '1. Create Session' first!");
+                return;
+            }
+            try {
+                const res = await fetch(`/api/v1/sessions/${currentSessionId}/pipeline/run`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        input_text: "Export notes to pdf file",
+                        risk_override: "C"
+                    })
+                });
+                const data = await res.json();
+                if (data.status === "waiting_approval") {
+                    lastActionId = data.workflow.action_id;
+                    document.getElementById("pending-action-id").textContent = lastActionId;
+                    document.getElementById("btn-approve").style.display = "inline-flex";
+                    logOutput("APPROVAL GATE HELD: Action paused for Human Approval", data);
                 } else {
-                    logOutput("ERROR adding mock event", data);
+                    logOutput("PIPELINE RESULT", data);
                 }
             } catch (err) {
-                logOutput("ERROR triggering mock event", err.toString());
+                logOutput("ERROR triggering approval gate", err.toString());
             }
         }
 
-        async function testOversizedPayload() {
+        async function approvePendingAction() {
+            if (!lastActionId) {
+                alert("No pending action waiting for approval!");
+                return;
+            }
             try {
-                // Generate a payload exceeding 1MB
-                const oversizedString = "A".repeat(1050000);
-                const res = await fetch("/api/v1/sessions", {
+                const res = await fetch("/api/v1/approvals", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({
-                        user_id: "test",
-                        metadata: { large_data: oversizedString }
+                        action_id: lastActionId,
+                        approved: true,
+                        reason: "User confirmed approval on Web Console"
                     })
                 });
                 const data = await res.json();
-                logOutput("OVERSIZED PAYLOAD TEST RESULT (Expect 413 Typed Envelope):", data);
+                document.getElementById("pending-action-id").textContent = "Approved & Executed";
+                document.getElementById("btn-approve").style.display = "none";
+                logOutput("HUMAN APPROVAL GRANTED: Action Executed", data);
             } catch (err) {
-                logOutput("ERROR in oversized test", err.toString());
+                logOutput("ERROR approving action", err.toString());
             }
         }
 
-        // Live health poll on page load
+        async function replaySessionEvents() {
+            if (!currentSessionId) {
+                alert("Please click '1. Create Session' first!");
+                return;
+            }
+            try {
+                const res = await fetch(`/api/v1/sessions/${currentSessionId}/events/replay?from_seq=1&limit=50`);
+                const data = await res.json();
+                logOutput("GAPLESS ORDERED EVENT REPLAY (from_seq=1):", data);
+            } catch (err) {
+                logOutput("ERROR replaying events", err.toString());
+            }
+        }
+
+        async function simulateExternalReject() {
+            try {
+                const res = await fetch("/api/v1/sessions", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "X-Simulate-External-Client": "198.51.100.42"
+                    },
+                    body: JSON.stringify({ user_id: "intruder" })
+                });
+                const data = await res.json();
+                logOutput("LOCAL AUTH REJECTION TEST (Expect 403 Typed Envelope):", data);
+            } catch (err) {
+                logOutput("ERROR testing local auth", err.toString());
+            }
+        }
+
+        // Live aggregated health poll on page load
         fetch("/ready")
             .then(res => res.json())
             .then(data => {
-                document.getElementById("srv-ready").textContent = data.status;
+                if (data.ready) {
+                    document.getElementById("health-badge").textContent = "HEALTH: ALL GATEWAYS OK";
+                }
             });
     </script>
 </body>
