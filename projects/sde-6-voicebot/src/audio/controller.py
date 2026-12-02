@@ -29,9 +29,11 @@ from src.audio.vad import EnergyVAD, VADResult
 
 
 class AudioPipelineController:
-    """Integrated Audio Pipeline Controller (SDE 6 - W1 - Weeks 2 & 3)."""
-    # Existing code ...
-    
+    """Master controller orchestrating hardware permissions, lifecycle states,
+    audio ingestion, VAD classification, bounded stream buffering, event emission,
+    device recovery, and transcription handoff.
+    """
+
     def get_capture_state(self) -> str:
         """Return a simple string representing the current capture state.
         Values: "recording", "paused", "stopped".
@@ -42,11 +44,6 @@ class AudioPipelineController:
         if state == LifecycleState.PAUSED:
             return "paused"
         return "stopped"
-
-    """Master controller orchestrating hardware permissions, lifecycle states,
-    audio ingestion, VAD classification, bounded stream buffering, event emission,
-    device recovery, and transcription handoff.
-    """
 
     def __init__(
         self,

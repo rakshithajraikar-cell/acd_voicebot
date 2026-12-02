@@ -165,6 +165,32 @@ python -m pytest projects/sde-6-voicebot/tests -v
 
 ---
 
+## Week 4: Audio & VAD Hardening — Performance & Troubleshooting
+
+### Latency & Memory Profiling
+
+Run the profiling script from `projects/sde-6-voicebot/`:
+
+```bash
+cd projects/sde-6-voicebot
+python -m tools.profile_audio --iterations 500 --chunk-duration 20
+```
+
+**Measured Results (synthetic audio, 20.0 ms chunks, 500 iterations):**
+- **Avg frame latency:** `1.08 ms`
+- **Peak memory usage:** `0.48 MiB`
+
+### Stress & Hardening Verification
+- `tests/stress/test_long_session.py` — 30-minute simulated session (90,000 chunks of 20 ms) verifying bounded memory and active lifecycle state.
+- `tests/stress/test_device_failure.py` — Repeated `simulate_device_loss()` calls verifying graceful recovery without buffer leaks.
+- `tests/test_capture_state.py` — Verifies `get_capture_state()` transitions (`stopped` -> `recording` -> `paused` -> `recording` -> `stopped`).
+- `tests/test_no_disk_write.py` — Confirms zero `.wav` / `.raw` files are written to disk by default.
+
+### Device Troubleshooting
+See [docs/device_troubleshooting.md](docs/device_troubleshooting.md) for diagnosing `DeviceNotFound`, `DeviceUnavailable`, `NoAudioDevicesAvailable`, permission denials, and recovery workflows.
+
+---
+
 ## Daily Progress Report Summary (Week 1 / Days 1–7)
 - **Day 1–2**: Defined typed schemas (`ScreenContext`, `ContextItem`, `SourceReference`, `ReasoningRequest`, `ReasoningResult`, `EventEnvelope`, `ErrorEnvelope`) with full field documentation, units, constraints, and immutability.
 - **Day 3–4**: Implemented `ScreenCaptureAdapter` (OFF by default, opt-in/opt-out), `SyntheticFrameGenerator` (four fixtures: grades, schedule, loans, blank), `PromptManager` (versioned v1.0.0 and v1.1.0 with strict isolation and injection defense), and deterministic `MockReasoningEngine`.
