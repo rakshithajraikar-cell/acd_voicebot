@@ -15,10 +15,11 @@ Implements canonical event generation for the audio pipeline:
 
 from __future__ import annotations
 
+from collections import deque
 import datetime
 from enum import Enum
 import threading
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Deque, Dict, List, Optional
 import uuid
 
 import sys
@@ -235,10 +236,10 @@ class AudioEventEmitter:
     to downstream subscriber callbacks.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, max_history: Optional[int] = 1000) -> None:
         self._lock = threading.RLock()
         self._listeners: List[Callable[[EventEnvelope], None]] = []
-        self._history: List[EventEnvelope] = []
+        self._history: Deque[EventEnvelope] = deque(maxlen=max_history)
 
     def subscribe(self, callback: Callable[[EventEnvelope], None]) -> None:
         """Register a subscriber callback."""

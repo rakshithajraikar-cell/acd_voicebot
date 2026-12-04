@@ -197,12 +197,17 @@ class AudioPipelineController:
         """Trigger device recovery workflow upon sudden disconnection."""
         lost_id = device_id or self.device_adapter.selected_device.device_id
         now_ms = time.monotonic() * 1000.0
-        return self.recovery_manager.handle_device_loss(
-            lost_device_id=lost_id,
-            session_id=self.session_id,
-            correlation_id=self.correlation_id,
-            timestamp_ms=now_ms,
-        )
+        try:
+            return self.recovery_manager.handle_device_loss(
+                lost_device_id=lost_id,
+                session_id=self.session_id,
+                correlation_id=self.correlation_id,
+                timestamp_ms=now_ms,
+            )
+        except AudioError:
+            # Release buffered chunks and stop lifecycle cleanly on unrecoverable device loss.
+            self.stop()
+            raise
 
     def capture_step(self) -> Optional[Tuple[AudioChunk, VADResult]]:
         """Simulate single step of audio generation, VAD, and buffer enqueue.
