@@ -9,6 +9,12 @@ import type { SessionStreamMessage } from '../types';
 const BACKEND_URL =
   (globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process?.env
     ?.VITE_API_BASE_URL || 'http://127.0.0.1:8001';
+const LIVE_BACKEND_ENABLED = (() => {
+  const flag = (globalThis as unknown as { process?: { env?: Record<string, string | undefined> } })
+    .process?.env?.LIVE_BACKEND;
+  return flag === '1' || flag === 'true';
+})();
+const describeLiveBackend = describe.skipIf(!LIVE_BACKEND_ENABLED);
 
 type NodeIncomingMessage = {
   on: (event: string, listener: (arg?: unknown) => void) => void;
@@ -153,7 +159,7 @@ function createRealHttpEventSource(urlStr: string): EventSource {
   return es as unknown as EventSource;
 }
 
-describe('Started Backend End-to-End Integration Test', () => {
+describeLiveBackend('Started Backend End-to-End Integration Test', () => {
   const client = new HttpApiClient({
     baseUrl: BACKEND_URL,
     eventSourceFactory: createRealHttpEventSource,
@@ -241,7 +247,8 @@ describe('Started Backend End-to-End Integration Test', () => {
     });
     expect(approveResponse.action_id).toBe(actionId);
     expect(approveResponse.status).toBe('approved_and_executed');
-    expect(approveResponse.message).toContain('approved_and_executed');
+    expect(approveResponse.message).toContain('Human approved action');
+    expect(approveResponse.message).toContain('execution completed');
 
     // 6b. Decision: Reject
     const rejectResponse = await client.submitApprovalDecision({
@@ -252,7 +259,8 @@ describe('Started Backend End-to-End Integration Test', () => {
     });
     expect(rejectResponse.action_id).toBe(actionId);
     expect(rejectResponse.status).toBe('rejected_by_user');
-    expect(rejectResponse.message).toContain('rejected_by_user');
+    expect(rejectResponse.message).toContain('Human rejected action');
+    expect(rejectResponse.message).toContain('Execution cancelled');
 
     // 7. Audio upload path through real backend pipeline
     // Sends base64-encoded PCM audio
@@ -290,7 +298,7 @@ describe('Started Backend End-to-End Integration Test', () => {
   }, 20_000);
 });
 
-describe('Live Text-Pipeline Action Smoke Test', () => {
+describeLiveBackend('Live Text-Pipeline Action Smoke Test', () => {
   const client = new HttpApiClient({
     baseUrl: BACKEND_URL,
     eventSourceFactory: createRealHttpEventSource,

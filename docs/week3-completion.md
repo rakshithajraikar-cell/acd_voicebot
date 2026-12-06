@@ -9,12 +9,16 @@ and has been reviewed.
 
 These are observed results, not a claim that the full Week 3 gate is complete:
 
-- The backend session/SSE and pipeline implementations were inspected on `RADHIKA-BACKEND` at
-  commit `e10240f51d373c2fc429ef355ca94835ef33d056` in both
+- On 2026-12-06, the clean-clone-safe default validation passed: `npm test -- --run` reported
+  163 passed and 5 live-backend integration tests skipped; `npm run build` and `npm run lint`
+  passed. The live integration suite is opt-in with `LIVE_BACKEND=1` (or `true`) and must be run
+  against an available backend before it counts as live integration evidence.
+- The backend session/SSE, pipeline, and approval resolution implementations were inspected on
+  `RADHIKA-BACKEND` (initially at `e10240f51d373c2fc429ef355ca94835ef33d056`, then updated at
+  `b9b4b00` to wire `POST /api/v1/approvals` to `WorkflowGateway.resolve_approval` with
+  mock-engine rejection-safety tests) in both
   [Academia-AI-Co-Pilot](https://github.com/shivaniadaragunchi-stack/Academia-AI-Co-Pilot/tree/RADHIKA-BACKEND)
   and [acd_voicebot](https://github.com/rakshithajraikar-cell/acd_voicebot/tree/RADHIKA-BACKEND).
-  The inspected session, pipeline, and mock approval route files had matching content in both
-  repositories.
 - The frontend has a typed session client and SSE handling for the backend's `session_event`
   event and `from_seq` replay cursor in [client.ts](../src/api/client.ts).
 - The existing typed contracts/client now include the backend-published approval request,
@@ -56,40 +60,17 @@ The table below reflects the verified state of each backend integration capabili
 | **Context & Screen Privacy**      | `Blocked`   | Backend privacy policy route                                                                                  | Screen context is excluded by default in the frontend for user privacy; backend privacy contract and server-side preference enforcement are not implemented.             |
 | **Chat (Standalone)**             | `Mock-only` | N/A                                                                                                           | No dedicated standalone chat endpoint exists on the backend; conversational interactions flow exclusively through the pipeline reasoning gateway.                        |
 
-## API capability status matrix
-
-The table below reflects the verified state of each backend integration capability, categorized as **Live**, **Mock-only**, **Blocked**, or **Degraded** with explicit technical reasons:
-
-| Capability                        | Status      | Endpoint / Boundary                                                                                           | Reason                                                                                                                                                                   |
-| :-------------------------------- | :---------- | :------------------------------------------------------------------------------------------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Health Check**                  | `Live`      | `GET /api/v1/health`                                                                                          | Real FastAPI endpoint running; returns operational service status and mock mode flag.                                                                                    |
-| **Session Lifecycle & Retrieval** | `Live`      | `POST /api/v1/sessions`<br>`POST /sessions/{id}/resume`<br>`POST /sessions/{id}/stop`<br>`GET /sessions/{id}` | Real repository creates, resumes, retrieves, and cleanly ends sessions with typed ErrorEnvelope 404s.                                                                    |
-| **Session Event Stream (SSE)**    | `Live`      | `GET /sessions/{id}/events/stream`                                                                            | Real SSE stream emits ordered `session_event` messages and supports replay cursor `from_seq`.                                                                            |
-| **Agent Planning & Reasoning**    | `Live`      | `POST /sessions/{id}/pipeline/run`                                                                            | Orchestrator pipeline executes reasoning gateway, returns structured AI responses, tool suggestions, and latency metrics.                                                |
-| **Voice Transcription**           | `Degraded`  | `POST /sessions/{id}/pipeline/run` _(audio payload)_                                                          | Frontend audio capture (16 kHz PCM) and explicit-consent upload are live, but backend transcription gateway runs in mock mode returning canned text.                     |
-| **Approvals / Human Decision**    | `Degraded`  | `POST /api/v1/approvals`                                                                                      | Typed decision submission (Approve/Reject) is live over HTTP with an accessible UI dialog, but the backend route returns mock response without workflow executor wiring. |
-| **Tool Execution**                | `Blocked`   | Backend executor boundary                                                                                     | Blocked on approval contract completion and real executor integration; no verification of zero execution count on user rejection.                                        |
-| **Context & Screen Privacy**      | `Blocked`   | Backend privacy policy route                                                                                  | Screen context is excluded by default in the frontend for user privacy; backend privacy contract and server-side preference enforcement are not implemented.             |
-| **Chat (Standalone)**             | `Mock-only` | N/A                                                                                                           | No dedicated standalone chat endpoint exists on the backend; conversational interactions flow exclusively through the pipeline reasoning gateway.                        |
-
 ## Exact approval blockers found in backend source
 
 - The pipeline's `tool_approval_required` event currently uses the workflow result payload:
   `action_id`, `tool_name`, `risk_level`, `approval_required`, and `message`. The SSE envelope
   supplies `session_id`, sequence, and event ID. The approval event does not include operation
   parameters, a separately identified affected resource, or a workflow-step correlation field.
-- `POST /api/v1/approvals` accepts `{ session_id?, action_id, approved, reason? }` and returns
-  `{ action_id, status, message }`. Its handler returns `approved_and_executed` or
-  `rejected_by_user` directly; it does **not** call `WorkflowGateway.resolve_approval`, resolve the
-  pending workflow action, invoke or cancel the executor, persist an authoritative decision, or
-  emit a post-decision session/workflow event.
-- `WorkflowGateway.resolve_approval` is not wired to that route. Its current behavior also does
-  not demonstrate an actual executor invocation for approval. Therefore the route's
-  `approved_and_executed` response text is not proof of execution or authoritative workflow state.
-- The existing backend test
-  [`test_pipeline_approval_gate_on_risk_level_c`](https://github.com/shivaniadaragunchi-stack/Academia-AI-Co-Pilot/blob/RADHIKA-BACKEND/tests/test_week3_gateways_and_security.py)
-  submits **approval** and asserts the route's mock `approved_and_executed` status. No inspected
-  backend test rejects an action and asserts zero executor calls or no scheduled job.
+- At `b9b4b00` on `RADHIKA-BACKEND`, `POST /api/v1/approvals` was wired to
+  `WorkflowGateway.resolve_approval`, emits an `approval_resolved` event when `session_id` is
+  supplied, and `test_pipeline_rejection_safety_yields_zero_execution` verifies a zero execution
+  count against the backend's in-memory mock execution counter. Real external tool execution and
+  server-side screen-context preference enforcement remain out of scope for Week 3 mock mode.
 - The frontend approval preview and backend-mock E2E only exercise local preview behavior; the
   preview sends no decision and has no backend executor. **They do not prove backend rejection
   safety.**

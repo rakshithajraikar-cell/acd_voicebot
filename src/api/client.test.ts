@@ -165,6 +165,99 @@ describe('API clients', () => {
     await expect(client.healthCheck()).resolves.toEqual({ status: 'healthy' });
   });
 
+  it('returns the normal-completion outcome through the mock approval flow', async () => {
+    const client = new MockApiClient({
+      journeyOutcome: 'completion',
+      createId: () => 'journey-completion-session',
+    });
+    const session = await client.createSession({ title: 'Document summary' });
+    await client.startSession({ session_id: session.id });
+
+    const pipeline = await client.runPipeline!({
+      session_id: session.id,
+      input_text: 'Summarize the selected document and save the summary as a note.',
+    });
+    expect(pipeline.status).toBe('waiting_approval');
+    expect(pipeline.workflow).toMatchObject({
+      approval_required: true,
+      action_id: 'mock-action-journey-completion-session',
+    });
+
+    const decision = await client.submitApprovalDecision!({
+      session_id: session.id,
+      action_id: 'mock-action-journey-completion-session',
+      approved: true,
+    });
+    expect(decision).toMatchObject({
+      status: 'simulated_completed',
+      message: expect.stringContaining('No note was persisted'),
+    });
+  });
+
+  it('returns rejection without executing a mock action or changing it to approved', async () => {
+    const client = new MockApiClient({
+      journeyOutcome: 'rejection',
+      createId: () => 'journey-rejection-session',
+    });
+    const session = await client.createSession({ title: 'Document summary' });
+    await client.startSession({ session_id: session.id });
+    const pipeline = await client.runPipeline!({
+      session_id: session.id,
+      input_text: 'Summarize the selected document and save the summary as a note.',
+    });
+    const actionId = String(pipeline.workflow.action_id);
+
+    const rejected = await client.submitApprovalDecision!({
+      session_id: session.id,
+      action_id: actionId,
+      approved: false,
+    });
+    expect(rejected).toMatchObject({
+      status: 'rejected_by_user',
+      message: expect.stringContaining('Rejected, no action taken'),
+    });
+    await expect(
+      client.submitApprovalDecision!({
+        session_id: session.id,
+        action_id: actionId,
+        approved: true,
+      }),
+    ).rejects.toMatchObject({
+      kind: 'http',
+      status: 409,
+      apiError: { error: { code: 'APPROVAL_ALREADY_REJECTED' } },
+    });
+  });
+
+  it('returns a distinct timeout error before data and succeeds only after an explicit retry', async () => {
+    const client = new MockApiClient({
+      journeyOutcome: 'timeout',
+      createId: () => 'journey-timeout-session',
+    });
+    const session = await client.createSession({ title: 'Document summary' });
+    await client.startSession({ session_id: session.id });
+    const request = {
+      session_id: session.id,
+      input_text: 'Summarize the selected document and save the summary as a note.',
+    };
+
+    await expect(client.runPipeline!(request)).rejects.toMatchObject({
+      kind: 'timeout',
+      status: undefined,
+      message: 'Mock request timed out. No response was received.',
+    });
+
+    const retriedPipeline = await client.runPipeline!(request);
+    expect(retriedPipeline.status).toBe('waiting_approval');
+    expect(retriedPipeline.ai_response).toContain('Mock summary');
+    const completed = await client.submitApprovalDecision!({
+      session_id: session.id,
+      action_id: String(retriedPipeline.workflow.action_id),
+      approved: true,
+    });
+    expect(completed.status).toBe('simulated_completed');
+  });
+
   it('selects mock, backend-mock, and live through the same client boundary', () => {
     expect(resolveApiClientConfiguration({})).toEqual({ mode: 'mock', scenario: 'success' });
     expect(

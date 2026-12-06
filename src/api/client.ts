@@ -63,8 +63,11 @@ export type MockApiClientResponses = Readonly<{
 export type MockApiScenario =
   'success' | 'session-not-found' | 'server-error' | 'network-failure' | 'transient-error';
 
+export type MockJourneyOutcome = 'completion' | 'rejection' | 'timeout';
+
 export type MockApiClientOptions = Readonly<{
   scenario?: MockApiScenario;
+  journeyOutcome?: MockJourneyOutcome;
   responses?: MockApiClientResponses;
   createId?: () => string;
 }>;
@@ -365,7 +368,7 @@ function toSessionStreamMessage(source: BackendSessionEvent): SessionStreamMessa
 
 export class ApiClientError extends Error {
   constructor(
-    public readonly kind: 'http' | 'network' | 'invalid-response',
+    public readonly kind: 'http' | 'network' | 'timeout' | 'invalid-response',
     public readonly status: number | undefined,
     public readonly payload: unknown,
     message?: string,
@@ -392,10 +395,17 @@ export class MockApiClient implements ApiClient {
   private readonly responses: MockApiClientResponses;
   private readonly sessions = new Map<string, Session>();
   private readonly createId: () => string;
+  private readonly journeyOutcome: MockJourneyOutcome;
+  private readonly mockApprovals = new Map<
+    string,
+    Readonly<{ sessionId: string; status: 'pending' | 'rejected' | 'completed' }>
+  >();
+  private hasTimedOutJourneyRequest = false;
   private transientErrorReturned = false;
 
   constructor(options: MockApiClientOptions = {}) {
     this.scenario = options.scenario ?? 'success';
+    this.journeyOutcome = options.journeyOutcome ?? 'completion';
     this.createId = options.createId ?? (() => globalThis.crypto.randomUUID());
     const sampleSession = createSession(
       'session-001',
@@ -462,6 +472,121 @@ export class MockApiClient implements ApiClient {
   async healthCheck(): Promise<HealthCheckResponse> {
     this.raiseConfiguredError();
     return this.responses.health;
+  }
+
+  async runPipeline(
+    request: SessionRetrievalRequest & PipelineRunRequest,
+  ): Promise<PipelineRunResponse> {
+    this.raiseConfiguredError({ session_id: request.session_id });
+    const session = this.requireSession(request.session_id);
+    if (session.status !== 'active') {
+      throw createMockHttpError(
+        409,
+        'INVALID_SESSION_STATE',
+        'Start the session before running a workflow.',
+      );
+    }
+
+    if (this.journeyOutcome === 'timeout' && !this.hasTimedOutJourneyRequest) {
+      this.hasTimedOutJourneyRequest = true;
+      throw createMockTimeoutError();
+    }
+
+    const actionId = `mock-action-${session.id}`;
+    this.mockApprovals.set(actionId, { sessionId: session.id, status: 'pending' });
+    const transcript = request.input_text?.trim() || 'Summarize the selected document.';
+    const summary =
+      'Mock summary: the document outlines the project goals, key milestones, and next steps.';
+
+    return {
+      session_id: session.id,
+      status: 'waiting_approval',
+      correlation_id: `mock-correlation-${session.id}`,
+      request_id: `mock-request-${session.id}`,
+      transcript,
+      ai_response: summary,
+      workflow: {
+        approval_required: true,
+        action_id: actionId,
+        outcome: this.journeyOutcome,
+      },
+      steps: [
+        { module: 'audio', status: 'succeeded', output: { source: 'mock' } },
+        { module: 'transcription', status: 'succeeded', output: { transcript } },
+        { module: 'reasoning', status: 'succeeded', output: { summary } },
+        {
+          module: 'workflow',
+          status: 'awaiting_approval',
+          output: { approval_required: true, action_id: actionId },
+        },
+      ],
+      total_latency_ms: 0,
+    };
+  }
+
+  async submitApprovalDecision(
+    request: ApprovalDecisionRequest,
+  ): Promise<ApprovalDecisionResponse> {
+    const approval = this.mockApprovals.get(request.action_id);
+    if (!approval || (request.session_id && request.session_id !== approval.sessionId)) {
+      throw createMockHttpError(404, 'APPROVAL_NOT_FOUND', 'Mock approval was not found.');
+    }
+
+    if (approval.status === 'rejected') {
+      if (request.approved) {
+        throw createMockHttpError(
+          409,
+          'APPROVAL_ALREADY_REJECTED',
+          'A rejected mock approval cannot be approved.',
+        );
+      }
+      return {
+        action_id: request.action_id,
+        status: 'rejected_by_user',
+        message:
+          'Rejected, no action taken. No tool was executed; simulated, not real backend enforcement.',
+      };
+    }
+
+    if (approval.status === 'completed') {
+      if (!request.approved) {
+        throw createMockHttpError(
+          409,
+          'APPROVAL_ALREADY_COMPLETED',
+          'The mock approval has already completed.',
+        );
+      }
+      return {
+        action_id: request.action_id,
+        status: 'simulated_completed',
+        message:
+          'Mock summary ready. No note was persisted; simulated, not real backend enforcement.',
+      };
+    }
+
+    if (!request.approved || this.journeyOutcome === 'rejection') {
+      this.mockApprovals.set(request.action_id, {
+        sessionId: approval.sessionId,
+        status: 'rejected',
+      });
+      return {
+        action_id: request.action_id,
+        status: 'rejected_by_user',
+        message:
+          'Rejected, no action taken. No tool was executed; simulated, not real backend enforcement.',
+      };
+    }
+
+    this.mockApprovals.set(request.action_id, {
+      sessionId: approval.sessionId,
+      status: 'completed',
+    });
+    return {
+      action_id: request.action_id,
+      status: 'simulated_completed',
+      message:
+        'Mock summary ready. No note was persisted; simulated, not real backend enforcement.',
+    };
   }
 
   protected requireSession(sessionId: string): Session {
@@ -838,6 +963,14 @@ function createMockNetworkError(): ApiClientError {
   return new ApiClientError('network', undefined, undefined, 'Mock network failure.');
 }
 
+function createMockTimeoutError(): ApiClientError {
+  return new ApiClientError(
+    'timeout',
+    undefined,
+    undefined,
+    'Mock request timed out. No response was received.',
+  );
+}
 function sessionRoute(template: string, sessionId: string): string {
   return template.replace('{session_id}', encodeURIComponent(sessionId));
 }
