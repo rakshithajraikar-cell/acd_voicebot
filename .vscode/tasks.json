@@ -1,0 +1,16 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Run requested npm validation sequence",
+      "type": "shell",
+      "command": "node",
+      "args": [
+        "-e",
+        "const {spawnSync}=require('node:child_process'); const steps=[['npm install',['install']],['npm test',['test']],['npm run lint',['run','lint']],['npm run format:check',['run','format:check']],['npm run build',['run','build']]]; let failed=false; for(const [label,args] of steps){console.log('\\n=== '+label+' ==='); const r=spawnSync('npm',args,{stdio:'inherit',shell:true}); if(r.error){console.error(r.error.message); failed=true;} else if(r.status!==0){console.error('FAILED: '+label+' (exit '+r.status+')'); failed=true;} else console.log('PASSED: '+label);} process.exit(failed?1:0);"
+      ],
+      "isBackground": false,
+      "problemMatcher": []
+    }
+  ]
+}

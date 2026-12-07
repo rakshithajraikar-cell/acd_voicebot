@@ -60,6 +60,7 @@ This subsystem provides the typed schemas, privacy-preserving synthetic frame ge
 Everything operates completely in **mock mode** with **zero paid API keys, zero external network calls, zero disk writes for frames, and zero real personal data**.
 
 ### Component Architecture
+
 ```
 projects/sde-6-voicebot/
 ├── contracts/                        # Single source of truth for schemas & envelopes
@@ -94,6 +95,7 @@ projects/sde-6-voicebot/
 Defined once inside `projects/sde-6-voicebot/contracts/` in accordance with Section 8 Engineering Standards:
 
 ### ScreenContext (`contracts/context.py`)
+
 - `context_id`: UUID v4 string
 - `session_id`: Session UUID string
 - `timestamp`: ISO 8601 UTC string
@@ -108,6 +110,7 @@ Defined once inside `projects/sde-6-voicebot/contracts/` in accordance with Sect
 - `is_synthetic`: Boolean (**Must be True**)
 
 ### ContextItem (`contracts/context.py`)
+
 - `item_id`: UUID v4 string
 - `item_type`: `ContextItemType` enum (`screen_frame`, `ocr_text`, etc.)
 - `content`: Textual observation or extracted text
@@ -118,6 +121,7 @@ Defined once inside `projects/sde-6-voicebot/contracts/` in accordance with Sect
 - `is_synthetic`: Boolean (**Must be True**)
 
 ### SourceReference (`contracts/context.py`)
+
 - `source_id`: Unique citation identifier string
 - `source_type`: `SourceType` enum (`synthetic_screen`, `mock_document`, etc.)
 - `uri`: Synthetic resource locator (e.g. `synthetic://screen/frame_001`)
@@ -126,6 +130,7 @@ Defined once inside `projects/sde-6-voicebot/contracts/` in accordance with Sect
 - `timestamp`: ISO 8601 UTC date
 
 ### ReasoningRequest & ReasoningResult (`contracts/reasoning.py`)
+
 - `ReasoningRequest`: `request_id`, `session_id`, `correlation_id`, `user_query`, `context_items`, `prompt_version`, `temperature=0.0`, `max_tokens=1024`, `mock_mode=True`.
 - `ReasoningResult`: `result_id`, `request_id`, `session_id`, `correlation_id`, `response_text`, `sources_used`, `confidence`, `confidence_level`, `has_sufficient_evidence`, `uncertainty_reason`, `suggested_action`, `execution_time_ms`, `is_mock=True`.
 
@@ -134,6 +139,7 @@ Defined once inside `projects/sde-6-voicebot/contracts/` in accordance with Sect
 ## Running Demonstrations & Test Suites
 
 ### W1 & W2 Audio Pipeline Demonstrations:
+
 ```bash
 # Week 1 CLI Stream Demo
 python projects/sde-6-voicebot/src/cli/audio_stream_demo.py --count 10
@@ -143,11 +149,13 @@ python projects/sde-6-voicebot/src/cli/audio_pipeline_demo.py
 ```
 
 ### W3 Context & Reasoning Live Vertical Slice Demo:
+
 ```bash
 python projects/sde-6-voicebot/demo/demo_grounded_response.py
 ```
 
 ### Running the Full Test Suite:
+
 ```bash
 python -m unittest discover -s projects/sde-6-voicebot/tests -v
 ```
@@ -155,6 +163,7 @@ python -m unittest discover -s projects/sde-6-voicebot/tests -v
 ---
 
 ## Daily Progress Report Summary (Week 1 / Days 1–7)
+
 - **Day 1–2**: Defined typed schemas (`ScreenContext`, `ContextItem`, `SourceReference`, `ReasoningRequest`, `ReasoningResult`, `EventEnvelope`, `ErrorEnvelope`) with full field documentation, units, constraints, and immutability.
 - **Day 3–4**: Implemented `ScreenCaptureAdapter` (OFF by default, opt-in/opt-out), `SyntheticFrameGenerator` (four fixtures: grades, schedule, loans, blank), `PromptManager` (versioned v1.0.0 and v1.1.0 with strict isolation and injection defense), and deterministic `MockReasoningEngine`.
 - **Day 5–6**: Built comprehensive `validators.py` and unit test suite with 30 tests covering valid, boundary, invalid, and edge cases. 100% pass rate.
