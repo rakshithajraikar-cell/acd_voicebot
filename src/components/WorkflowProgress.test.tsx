@@ -30,6 +30,7 @@ describe('WorkflowProgress', () => {
   it('shows each workflow step once and updates its latest streamed status', () => {
     render(<WorkflowProgress steps={workflowSteps} sessionActive />);
 
+    expect(screen.getByText('Plan ready · 2 steps')).toBeInTheDocument();
     const steps = screen.getByRole('list', { name: 'Workflow steps' });
     const items = within(steps).getAllByRole('listitem');
     expect(items).toHaveLength(2);
@@ -72,6 +73,181 @@ describe('WorkflowProgress', () => {
 
     expect(screen.getByRole('status')).toHaveTextContent(
       'Start a session to see workflow progress.',
+    );
+  });
+
+  it('renders every extended stage with a clear label, description, icon, and non-bare in-progress text', () => {
+    const stages: Array<{
+      status: WorkflowStep['status'];
+      expectedLabel: string;
+      expectedDescription: string;
+      inProgress?: boolean;
+    }> = [
+      {
+        status: 'listening',
+        expectedLabel: 'Listening…',
+        expectedDescription: 'Listening for your voice input…',
+        inProgress: true,
+      },
+      {
+        status: 'typing',
+        expectedLabel: 'Typing…',
+        expectedDescription: 'Preparing your typed request…',
+        inProgress: true,
+      },
+      {
+        status: 'transcript_received',
+        expectedLabel: 'Transcript received',
+        expectedDescription: 'Captured your request text.',
+      },
+      {
+        status: 'processing',
+        expectedLabel: 'Processing…',
+        expectedDescription: 'Processing your request…',
+        inProgress: true,
+      },
+      {
+        status: 'plan_ready',
+        expectedLabel: 'Plan ready',
+        expectedDescription: 'Prepared the workflow plan for review.',
+      },
+      {
+        status: 'approval_requested',
+        expectedLabel: 'Approval requested',
+        expectedDescription: 'Waiting for your decision before continuing.',
+      },
+      {
+        status: 'completed',
+        expectedLabel: 'Completed',
+        expectedDescription: 'Completed this workflow stage.',
+      },
+      {
+        status: 'rejected',
+        expectedLabel: 'Rejected',
+        expectedDescription: 'Stopped at your request; no action was executed.',
+      },
+      {
+        status: 'failed',
+        expectedLabel: 'Failed',
+        expectedDescription: 'This step failed and did not complete.',
+      },
+    ];
+
+    render(
+      <WorkflowProgress
+        steps={stages.map((stage, idx) => ({
+          workflowId: 'workflow-extended',
+          stepId: `step-${idx}`,
+          stepTitle: `Stage ${stage.status}`,
+          status: stage.status,
+          createdAt: '2026-12-06T10:00:00.000Z',
+          updatedAt: '2026-12-06T10:00:01.000Z',
+        }))}
+        sessionActive
+      />,
+    );
+
+    const items = within(screen.getByRole('list', { name: 'Workflow steps' })).getAllByRole(
+      'listitem',
+    );
+    expect(items).toHaveLength(stages.length);
+
+    stages.forEach((stage, idx) => {
+      const item = items[idx];
+      expect(item).toHaveClass(`workflow-step-${stage.status}`);
+      expect(item).toHaveTextContent(stage.expectedLabel);
+      expect(item).toHaveTextContent(stage.expectedDescription);
+      expect(item.querySelector('.workflow-step-status svg')).not.toBeNull();
+      if (stage.inProgress) {
+        expect(item.querySelector('.workflow-step-status')).toHaveTextContent(/…$/);
+      }
+    });
+  });
+
+  it('renders execution as a separate step with Executing…, Action completed, and Failed statuses', () => {
+    const { rerender } = render(
+      <WorkflowProgress
+        steps={[
+          {
+            workflowId: 'wf-exec',
+            stepId: 'act-1',
+            stepTitle: 'file_export',
+            status: 'succeeded',
+            createdAt: '2026-12-06T10:00:00.000Z',
+            updatedAt: '2026-12-06T10:00:01.000Z',
+            detail: 'Approval decision recorded.',
+          },
+          {
+            workflowId: 'wf-exec',
+            stepId: 'tool-execution',
+            stepTitle: 'file_export execution',
+            status: 'running',
+            createdAt: '2026-12-06T10:00:02.000Z',
+            updatedAt: '2026-12-06T10:00:02.000Z',
+          },
+        ]}
+        sessionActive
+      />,
+    );
+
+    let items = within(screen.getByRole('list', { name: 'Workflow steps' })).getAllByRole(
+      'listitem',
+    );
+    expect(items[0]).toHaveTextContent('Succeeded');
+    expect(items[1]).toHaveTextContent('Executing…');
+
+    rerender(
+      <WorkflowProgress
+        steps={[
+          {
+            workflowId: 'wf-exec',
+            stepId: 'act-1',
+            stepTitle: 'file_export',
+            status: 'succeeded',
+            createdAt: '2026-12-06T10:00:00.000Z',
+            updatedAt: '2026-12-06T10:00:01.000Z',
+            detail: 'Approval decision recorded.',
+          },
+          {
+            workflowId: 'wf-exec',
+            stepId: 'tool-execution',
+            stepTitle: 'file_export execution',
+            status: 'succeeded',
+            createdAt: '2026-12-06T10:00:02.000Z',
+            updatedAt: '2026-12-06T10:00:03.000Z',
+          },
+        ]}
+        sessionActive
+      />,
+    );
+
+    items = within(screen.getByRole('list', { name: 'Workflow steps' })).getAllByRole('listitem');
+    expect(items[1]).toHaveTextContent('Action completed');
+
+    rerender(
+      <WorkflowProgress
+        steps={[
+          {
+            workflowId: 'wf-exec',
+            stepId: 'tool-execution',
+            stepTitle: 'file_export execution',
+            status: 'failed',
+            createdAt: '2026-12-06T10:00:02.000Z',
+            updatedAt: '2026-12-06T10:00:03.000Z',
+          },
+        ]}
+        sessionActive
+      />,
+    );
+
+    expect(screen.getByRole('listitem')).toHaveTextContent('Failed');
+    expect(screen.getByRole('alert', { name: 'Workflow failure announcements' })).toHaveAttribute(
+      'aria-live',
+      'assertive',
+    );
+    expect(screen.getByRole('status', { name: 'Workflow status announcements' })).toHaveAttribute(
+      'aria-live',
+      'polite',
     );
   });
 });

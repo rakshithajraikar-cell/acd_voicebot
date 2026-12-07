@@ -15,11 +15,11 @@ This document provides a comprehensive, step-by-step walkthrough for testing and
 
 ## Walkthrough environments
 
-You can run this walkthrough in either **Live mode** (connecting to the started backend) or **Backend-mock mode** (simulated in-memory stream):
+You can run this walkthrough in either **Live mode** (connecting to the started backend) or **Demo mode** (runs locally with no backend URL and no API keys):
 
-### Option A: Live backend mode (Port 8001)
+### Option A: Live backend mode (Port 8000 / 8001)
 
-Ensure the Voice Co-Pilot FastAPI backend is running on `http://127.0.0.1:8001`:
+Ensure the Voice Co-Pilot FastAPI backend is running (for example on `http://127.0.0.1:8001`):
 
 ```powershell
 $env:VITE_API_CLIENT_MODE = 'live'
@@ -27,16 +27,57 @@ $env:VITE_API_BASE_URL = 'http://127.0.0.1:8001'
 npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 ```
 
-### Option B: Backend-mock mode with simulated disconnect/replay
+### Option B: Demo mode with simulated disconnect/replay (no backend URL, no API keys)
 
 ```powershell
-$env:VITE_API_CLIENT_MODE = 'backend-mock'
-$env:VITE_API_BASE_URL = ''
+$env:VITE_API_CLIENT_MODE = 'demo'
 $env:VITE_API_BACKEND_MOCK_REPLAY = 'disconnect-once'
 npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 ```
 
 Open `http://127.0.0.1:5173/` in your browser.
+
+---
+
+## Stage-by-stage text, ARIA announcement & recovery reference
+
+| Stage                                      | Expected visible text                                                                                                                                                                                  | ARIA role & `aria-live` announcement                                                                                                                                                                  | Focus & recovery action                                                                                                                                                                                          |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Idle (before mic/text action)**          | `Voice or text idle`; in voice panel: `Microphone off. No audio is being recorded or transmitted.`                                                                                                     | `role="status"`, `aria-live="polite"` (`Input stage`)                                                                                                                                                 | Focus remains on active control; mic permission is never requested automatically                                                                                                                                 |
+| **Listening (explicit mic start)**         | `Listening…` (`Input stage`) and `Listening… Recording · {elapsed}s / 20s` (only after clicking **Start recording · request microphone**)                                                              | `role="status"`, `aria-live="polite"` (`Input stage` & voice capture status)                                                                                                                          | Press `Tab` to **Stop recording and review** or **Discard recording**                                                                                                                                            |
+| **Typing (text composer)**                 | `Typing` (`Input stage`) while focusing or entering text in `Text request input`                                                                                                                       | `role="status"`, `aria-live="polite"` (`Input stage`)                                                                                                                                                 | Press `Enter` or activate **Send message** (`aria-label="Send message"`). Never touches microphone                                                                                                               |
+| **Interim transcript**                     | Partial utterance with `Listening · interim` badge                                                                                                                                                     | `role="status"`, `aria-live="polite"` (`Transcript updates`, 800 ms debounce): `"You, interim transcript: …"`                                                                                         | Focus stays where the user is; updated in place by `segmentId` without duplicates                                                                                                                                |
+| **Transcript received (final)**            | `Transcript received` badge alongside the finalized user text (and `Backend transcript result` after explicit voice upload)                                                                            | `role="status"`, `aria-live="polite"`: `"You: …"` or `"You, transcript revised: …"` (voice upload moves focus to `Backend transcript result`)                                                         | Review finalized text in `Conversation transcript`; **Clear voice result** or **Start recording** to reset voice capture                                                                                         |
+| **Processing**                             | `Processing…` (or `Running…`) with description `Processing your request…`                                                                                                                              | `role="status"`, `aria-live="polite"` (`Workflow status announcements`): `"{stepTitle}: Processing…"`                                                                                                 | Never shows a bare spinner; wait for plan/completion or use session **End or stop session**                                                                                                                      |
+| **Plan ready**                             | `Plan ready · {count} step(s)` banner above the ordered step list, plus `Plan ready` step label when a step has `plan_ready`                                                                           | `role="status"`, `aria-live="polite"` (`Workflow status announcements`): `"{stepTitle}: Plan ready"`                                                                                                  | Press `Tab` to inspect controls or proceed to approval review                                                                                                                                                    |
+| **Approval requested / Awaiting approval** | `Approval requested`, `Awaiting approval` badge, `Operation summary: {toolName} — {message}`, `Risk level: {riskLevel}`, plus **Approve action**, **Reject action**, and **Review {toolName} request** | `role="status"`, `aria-live="polite"`: `"A backend approval request for {toolName} is ready for review."` (`Workflow status announcements`: `"{stepTitle}: Awaiting approval"`)                       | Activate **Review {toolName} request** to open focus-trapped dialog (`Approve action` / `Reject action` / `Close review` / `Escape`) or decide inline. In mock mode: `"Simulated, not real backend enforcement"` |
+| **Executing**                              | Separate execution step (`{toolName} execution`) with `Executing…` and `Executing the approved action…`                                                                                                | `role="status"`, `aria-live="polite"` (`Decision recorded · …` + `Workflow status announcements`: `"{toolName} execution: Executing…"`)                                                               | Focus moves to `Decision recorded · …` heading after Approve; approval remains separate from execution                                                                                                           |
+| **Action completed**                       | `Action completed` on the separate execution step (`The approved action completed.`)                                                                                                                   | `role="status"`, `aria-live="polite"` (`Workflow status announcements`: `"{toolName} execution: Action completed"`)                                                                                   | Review completion in `Progress` or submit a new text/voice request. Mock outputs note `"Simulated, not real backend enforcement"`                                                                                |
+| **Rejected**                               | `Rejected. No action was taken.` (`Rejected` badge in `Progress` & `Tool approval`; `Simulated, not real backend enforcement; local rejection does not prove backend safety.` in mock mode)            | `role="status"`, `aria-live="polite"` (`Decision recorded` / `Rejected. No action was taken.`); `role="alert"`, `aria-live="assertive"` (`Workflow failure announcements`: `"{stepTitle}: Rejected"`) | Focus moves to `Rejected. No action was taken.` heading; press `Tab` to **Start a new request** (clears pending state and focuses `Text request input`). Reject never invokes execution                          |
+| **Timeout failure**                        | `Request timed out` banner (`Request timed out. No response was received.`)                                                                                                                            | `role="alert"`, `aria-live="assertive"` (`Pipeline failure`)                                                                                                                                          | Focus moves to `Request timed out` heading; press `Tab` to **Retry** (`aria-label="Retry request"`) to re-submit the exact request                                                                               |
+| **Network / offline failure**              | `Check connection` banner (`Network unavailable. No response was received.` or network error text); stream drops show `Reconnecting` / `Connection failed`                                             | `role="alert"`, `aria-live="assertive"`                                                                                                                                                               | Focus moves to `Check connection` heading; press `Tab` to **Retry** (`aria-label="Retry request"`) or **Reconnect** for SSE stream replay (`from_seq`)                                                           |
+| **Generic processing failure**             | `Processing error` banner showing safe error message (e.g. `Could not run the sample workflow. …`) or `Failed` execution step                                                                          | `role="alert"`, `aria-live="assertive"`                                                                                                                                                               | Focus moves to `Processing error` heading; press `Tab` to **Retry** (`Retry request`) or **Edit request** (restores the failed text and focuses `Text request input`)                                            |
+
+---
+
+## Stage-by-stage text, ARIA announcement & recovery reference
+
+| Stage                                      | Expected visible text                                                                                                                                                                                  | ARIA role & `aria-live` announcement                                                                                                                                                                  | Focus & recovery action                                                                                                                                                                                          |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Idle (before mic/text action)**          | `Voice or text idle`; in voice panel: `Microphone off. No audio is being recorded or transmitted.`                                                                                                     | `role="status"`, `aria-live="polite"` (`Input stage`)                                                                                                                                                 | Focus remains on active control; mic permission is never requested automatically                                                                                                                                 |
+| **Listening (explicit mic start)**         | `Listening…` (`Input stage`) and `Listening… Recording · {elapsed}s / 20s` (only after clicking **Start recording · request microphone**)                                                              | `role="status"`, `aria-live="polite"` (`Input stage` & voice capture status)                                                                                                                          | Press `Tab` to **Stop recording and review** or **Discard recording**                                                                                                                                            |
+| **Typing (text composer)**                 | `Typing` (`Input stage`) while focusing or entering text in `Text request input`                                                                                                                       | `role="status"`, `aria-live="polite"` (`Input stage`)                                                                                                                                                 | Press `Enter` or activate **Send message** (`aria-label="Send message"`). Never touches microphone                                                                                                               |
+| **Interim transcript**                     | Partial utterance with `Listening · interim` badge                                                                                                                                                     | `role="status"`, `aria-live="polite"` (`Transcript updates`, 800 ms debounce): `"You, interim transcript: …"`                                                                                         | Focus stays where the user is; updated in place by `segmentId` without duplicates                                                                                                                                |
+| **Transcript received (final)**            | `Transcript received` badge alongside the finalized user text (and `Backend transcript result` after explicit voice upload)                                                                            | `role="status"`, `aria-live="polite"`: `"You: …"` or `"You, transcript revised: …"` (voice upload moves focus to `Backend transcript result`)                                                         | Review finalized text in `Conversation transcript`; **Clear voice result** or **Start recording** to reset voice capture                                                                                         |
+| **Processing**                             | `Processing…` (or `Running…`) with description `Processing your request…`                                                                                                                              | `role="status"`, `aria-live="polite"` (`Workflow status announcements`): `"{stepTitle}: Processing…"`                                                                                                 | Never shows a bare spinner; wait for plan/completion or use session **End or stop session**                                                                                                                      |
+| **Plan ready**                             | `Plan ready · {count} step(s)` banner above the ordered step list, plus `Plan ready` step label when a step has `plan_ready`                                                                           | `role="status"`, `aria-live="polite"` (`Workflow status announcements`): `"{stepTitle}: Plan ready"`                                                                                                  | Press `Tab` to inspect controls or proceed to approval review                                                                                                                                                    |
+| **Approval requested / Awaiting approval** | `Approval requested`, `Awaiting approval` badge, `Operation summary: {toolName} — {message}`, `Risk level: {riskLevel}`, plus **Approve action**, **Reject action**, and **Review {toolName} request** | `role="status"`, `aria-live="polite"`: `"A backend approval request for {toolName} is ready for review."` (`Workflow status announcements`: `"{stepTitle}: Awaiting approval"`)                       | Activate **Review {toolName} request** to open focus-trapped dialog (`Approve action` / `Reject action` / `Close review` / `Escape`) or decide inline. In mock mode: `"Simulated, not real backend enforcement"` |
+| **Executing**                              | Separate execution step (`{toolName} execution`) with `Executing…` and `Executing the approved action…`                                                                                                | `role="status"`, `aria-live="polite"` (`Decision recorded · …` + `Workflow status announcements`: `"{toolName} execution: Executing…"`)                                                               | Focus moves to `Decision recorded · …` heading after Approve; approval remains separate from execution                                                                                                           |
+| **Action completed**                       | `Action completed` on the separate execution step (`The approved action completed.`)                                                                                                                   | `role="status"`, `aria-live="polite"` (`Workflow status announcements`: `"{toolName} execution: Action completed"`)                                                                                   | Review completion in `Progress` or submit a new text/voice request. Mock outputs note `"Simulated, not real backend enforcement"`                                                                                |
+| **Rejected**                               | `Rejected. No action was taken.` (`Rejected` badge in `Progress` & `Tool approval`; `Simulated, not real backend enforcement; local rejection does not prove backend safety.` in mock mode)            | `role="status"`, `aria-live="polite"` (`Decision recorded` / `Rejected. No action was taken.`); `role="alert"`, `aria-live="assertive"` (`Workflow failure announcements`: `"{stepTitle}: Rejected"`) | Focus moves to `Rejected. No action was taken.` heading; press `Tab` to **Start a new request** (clears pending state and focuses `Text request input`). Reject never invokes execution                          |
+| **Timeout failure**                        | `Request timed out` banner (`Request timed out. No response was received.`)                                                                                                                            | `role="alert"`, `aria-live="assertive"` (`Pipeline failure`)                                                                                                                                          | Focus moves to `Request timed out` heading; press `Tab` to **Retry** (`aria-label="Retry request"`) to re-submit the exact request                                                                               |
+| **Network / offline failure**              | `Check connection` banner (`Network unavailable. No response was received.` or network error text); stream drops show `Reconnecting` / `Connection failed`                                             | `role="alert"`, `aria-live="assertive"`                                                                                                                                                               | Focus moves to `Check connection` heading; press `Tab` to **Retry** (`aria-label="Retry request"`) or **Reconnect** for SSE stream replay (`from_seq`)                                                           |
+| **Generic processing failure**             | `Processing error` banner showing safe error message (e.g. `Could not run the sample workflow. …`) or `Failed` execution step                                                                          | `role="alert"`, `aria-live="assertive"`                                                                                                                                                               | Focus moves to `Processing error` heading; press `Tab` to **Retry** (`Retry request`) or **Edit request** (restores the failed text and focuses `Text request input`)                                            |
 
 ---
 
@@ -64,16 +105,19 @@ Open `http://127.0.0.1:5173/` in your browser.
 1. With the session active, press `Tab` to reach the **Run sample workflow** button located in the conversation toolbar.
 2. Verify the button exhibits a prominent `3px` focus ring.
 3. Press `Enter` or `Space` to execute the live text-pipeline action.
-4. **In-Flight State**:
-   - The button becomes disabled and displays a spinning `<LoaderCircle>` icon (`aria-busy="true"`).
-   - In live mode, the client dispatches `POST /api/v1/sessions/{id}/pipeline/run` with `{ input_text: "Help me plan a focused product design review." }` to the real backend.
-5. **Success Announcement**:
-   - When the backend returns the pipeline response, the status region announces via `aria-live="polite"` (`role="status"`):
+4. **In-Flight State (`Typing` / `Processing…`)**:
+   - Focusing or typing in `Text request input` updates **Input stage** to `Typing`.
+   - Clicking **Run sample workflow** disables the button (`aria-busy="true"`) with a spinning `<LoaderCircle>` icon alongside text.
+   - In live mode, the client dispatches `POST /api/v1/sessions/{id}/pipeline/run`.
+5. **Success & Plan Ready**:
+   - When the pipeline responds, `role="status"` (`aria-live="polite"`) receives focus and announces:
      `"Sample workflow submitted. Progress will appear from backend events."`
-   - Progress events for Audio, Transcription, Reasoning, and Workflow steps stream into the UI.
-6. **Error Path (if backend is offline or session is invalid)**:
-   - If the request fails, the error region announces via `role="alert"` / `aria-live="assertive"`:
-     `"Could not run the sample workflow. ..."`
+   - `Progress` displays `Plan ready · {n} steps` and updates each step (`Processing…`, `Plan ready`, `Awaiting approval`, etc.).
+6. **Failure Paths (`Request timed out`, `Check connection`, `Processing error`)**:
+   - Focus moves automatically to the failure heading inside `role="alert"` (`aria-live="assertive"`).
+   - **Timeout**: displays `Request timed out` and **Retry** (`Retry request`).
+   - **Network / offline**: displays `Check connection` and **Retry** (`Retry request`).
+   - **Processing error**: displays `Processing error`, the safe backend message, **Retry**, and **Edit request** (restoring text and focusing `Text request input`).
 
 ---
 
@@ -117,14 +161,14 @@ Open `http://127.0.0.1:5173/` in your browser.
 1. Inside the open approval dialog, press `Tab` to focus the **Reject action** button (`button-outline`).
 2. Press `Enter` or `Space`.
 3. **Submission State**:
-   - The dialog announces `"Sending reject decision to the backend"` via `aria-live="polite"`.
+   - The dialog announces `"Sending reject decision to the backend."` via `aria-live="polite"`.
    - In live mode, a typed request `{ session_id, action_id, approved: false }` is sent to `POST /api/v1/approvals`.
-4. **Backend Response & Rejection Safety Disclosure**:
-   - The dialog displays the typed response: `Backend response · rejected_by_user`.
-   - The dialog renders an explicit warning:
-     _"The current backend route is not verified at the workflow/executor boundary. Rejecting here does not prove that execution was prevented."_
-   - Once submitted, the decision buttons are replaced with a status notice to prevent unverified duplicate submissions.
-5. Press `Tab` to **Close review** and press `Enter` (or press `Escape`). The dialog closes and focus restores to the review button.
+   - Reject **never** invokes action execution in the mock client or any other client.
+4. **Rejection Result & Recovery Action**:
+   - Focus moves automatically to the `Rejected. No action was taken.` heading (`role="status"` `aria-live="polite"`).
+   - In `Progress`, the approval step updates to `Rejected` with **no** `Executing…` or `Action completed` step.
+   - An explicit disclosure reminds reviewers that local/mock rejection does not prove real backend executor enforcement.
+   - Press `Tab` to activate **Start a new request** (`aria-label="Start a new request"`) to clear the rejected approval and return focus to `Text request input`, or press `Escape` / **Close review** to close the dialog and restore focus to **Review {toolName} request**.
 
 ---
 
@@ -167,8 +211,8 @@ npm run test:smoke
 # 2. Run full live backend integration suite (session lifecycle, SSE replay, approval decisions)
 npm run test:integration
 
-# 3. Run all unit and component accessibility tests (focus trap, tab orders, aria-live)
-npm test
+# 3. Run clean-clone-safe unit, component, and behavior journey tests (live-backend tests skip unless LIVE_BACKEND=1)
+npm test -- --run
 
 # 4. Run Playwright end-to-end keyboard and stream scenario
 npm run test:e2e

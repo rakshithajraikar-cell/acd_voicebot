@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { CircleAlert, LoaderCircle, Mic, Square, Upload } from 'lucide-react';
-import type { ApiClient } from '../api/client';
+import { createActionRequestKey, type ApiClient } from '../api/client';
+import type { IdempotencyKey } from '../api/contracts';
 import {
   encodePcmAudioBase64,
   MAX_AUDIO_DURATION_MS,
@@ -14,6 +15,7 @@ type CaptureState =
 type LiveVoiceCapturePanelProps = Readonly<{
   sessionId: string | null;
   client: Pick<ApiClient, 'runPipeline'>;
+  onListeningChange?: (listening: boolean) => void;
 }>;
 
 function getErrorMessage(error: unknown): string {
@@ -24,7 +26,11 @@ function getErrorMessage(error: unknown): string {
   return 'The audio request failed. No automatic retry was made.';
 }
 
-export function LiveVoiceCapturePanel({ sessionId, client }: LiveVoiceCapturePanelProps) {
+export function LiveVoiceCapturePanel({
+  sessionId,
+  client,
+  onListeningChange,
+}: LiveVoiceCapturePanelProps) {
   const [captureState, setCaptureState] = useState<CaptureState>('idle');
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [durationLimitReached, setDurationLimitReached] = useState(false);
@@ -34,12 +40,19 @@ export function LiveVoiceCapturePanel({ sessionId, client }: LiveVoiceCapturePan
   const [uploadWasAttempted, setUploadWasAttempted] = useState(false);
   const captureRef = useRef<PcmAudioCapture | null>(null);
   const recordedPcmRef = useRef<Uint8Array | null>(null);
+  const uploadInFlightRef = useRef(false);
+  const uploadIdempotencyKeyRef = useRef<IdempotencyKey | null>(null);
+  const voiceStatusRef = useRef<HTMLDivElement>(null);
+  const transcriptHeadingRef = useRef<HTMLHeadingElement>(null);
+  const previousCaptureStateRef = useRef<CaptureState>(captureState);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const preparingRef = useRef(false);
   const mountedRef = useRef(false);
   const currentSessionIdRef = useRef(sessionId);
   const previousSessionIdRef = useRef(sessionId);
+  const onListeningChangeRef = useRef(onListeningChange);
   currentSessionIdRef.current = sessionId;
+  onListeningChangeRef.current = onListeningChange;
 
   function clearTimer() {
     if (timerRef.current !== null) {
@@ -49,9 +62,21 @@ export function LiveVoiceCapturePanel({ sessionId, client }: LiveVoiceCapturePan
   }
 
   useEffect(() => {
+    onListeningChangeRef.current?.(captureState === 'recording');
+    const previous = previousCaptureStateRef.current;
+    previousCaptureStateRef.current = captureState;
+    if (captureState === 'result' && previous !== 'result') {
+      transcriptHeadingRef.current?.focus();
+    } else if (captureState === 'error' && previous !== 'error') {
+      voiceStatusRef.current?.focus();
+    }
+  }, [captureState]);
+
+  useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      onListeningChangeRef.current?.(false);
       clearTimer();
       const capture = captureRef.current;
       captureRef.current = null;
@@ -175,7 +200,11 @@ export function LiveVoiceCapturePanel({ sessionId, client }: LiveVoiceCapturePan
   }
 
   async function uploadRecording() {
-    if (!sessionId || !client.runPipeline || !recordedPcm) return;
+    if (!sessionId || !client.runPipeline || !recordedPcm || uploadInFlightRef.current) return;
+    uploadInFlightRef.current = true;
+    const idempotencyKey =
+      uploadIdempotencyKeyRef.current ?? createActionRequestKey('audio-upload');
+    uploadIdempotencyKeyRef.current = idempotencyKey;
     const requestedSessionId = sessionId;
     setCaptureState('uploading');
     setUploadWasAttempted(true);
@@ -186,22 +215,29 @@ export function LiveVoiceCapturePanel({ sessionId, client }: LiveVoiceCapturePan
       recordedPcm.fill(0);
       recordedPcmRef.current = null;
       setRecordedPcm(null);
-      const response = await client.runPipeline({
-        session_id: requestedSessionId,
-        audio_base64: audioBase64,
-      });
+      const response = await client.runPipeline(
+        {
+          session_id: requestedSessionId,
+          audio_base64: audioBase64,
+        },
+        { idempotencyKey },
+      );
       if (response.session_id !== requestedSessionId) {
         throw new Error('The transcription response belongs to a different session.');
       }
       if (!mountedRef.current || currentSessionIdRef.current !== requestedSessionId) return;
+      uploadIdempotencyKeyRef.current = null;
       setTranscript(response.transcript);
       setCaptureState('result');
     } catch (error) {
       if (!mountedRef.current || currentSessionIdRef.current !== requestedSessionId) return;
+      uploadIdempotencyKeyRef.current = null;
       setErrorMessage(
         `${getErrorMessage(error)} The upload may have reached the backend; it was not retried.`,
       );
       setCaptureState('error');
+    } finally {
+      uploadInFlightRef.current = false;
     }
   }
 
@@ -232,10 +268,12 @@ export function LiveVoiceCapturePanel({ sessionId, client }: LiveVoiceCapturePan
       </p>
 
       <div
+        ref={voiceStatusRef}
         className={`live-voice-status live-voice-status-${captureState}`}
         role={captureState === 'error' ? 'alert' : 'status'}
         aria-live={captureState === 'error' ? 'assertive' : 'polite'}
         aria-atomic="true"
+        tabIndex={captureState === 'error' ? -1 : undefined}
       >
         {captureState === 'requesting' ? (
           <>
@@ -245,7 +283,7 @@ export function LiveVoiceCapturePanel({ sessionId, client }: LiveVoiceCapturePan
         ) : captureState === 'recording' ? (
           <>
             <Mic size={15} aria-hidden="true" />
-            Recording · {elapsedSeconds}s / {MAX_AUDIO_DURATION_MS / 1000}s
+            Listening… Recording · {elapsedSeconds}s / {MAX_AUDIO_DURATION_MS / 1000}s
           </>
         ) : captureState === 'preparing' ? (
           <>
@@ -280,6 +318,7 @@ export function LiveVoiceCapturePanel({ sessionId, client }: LiveVoiceCapturePan
         <button
           className="button button-primary live-voice-action"
           type="button"
+          aria-label="Start recording · request microphone"
           onClick={() => void startRecording()}
           disabled={!canRecord}
         >
@@ -292,6 +331,7 @@ export function LiveVoiceCapturePanel({ sessionId, client }: LiveVoiceCapturePan
           <button
             className="button button-primary"
             type="button"
+            aria-label="Stop recording and review"
             onClick={() => void stopAndPrepare()}
           >
             <Square size={14} aria-hidden="true" />
@@ -300,6 +340,7 @@ export function LiveVoiceCapturePanel({ sessionId, client }: LiveVoiceCapturePan
           <button
             className="button button-outline"
             type="button"
+            aria-label="Discard recording"
             onClick={() => void discardRecording()}
           >
             Discard recording
@@ -311,6 +352,7 @@ export function LiveVoiceCapturePanel({ sessionId, client }: LiveVoiceCapturePan
           <button
             className="button button-primary"
             type="button"
+            aria-label="Upload audio for transcription"
             onClick={() => void uploadRecording()}
           >
             <Upload size={14} aria-hidden="true" />
@@ -319,6 +361,7 @@ export function LiveVoiceCapturePanel({ sessionId, client }: LiveVoiceCapturePan
           <button
             className="button button-outline"
             type="button"
+            aria-label="Discard audio"
             onClick={() => void discardRecording()}
           >
             Discard audio
@@ -327,7 +370,12 @@ export function LiveVoiceCapturePanel({ sessionId, client }: LiveVoiceCapturePan
       )}
       {captureState === 'preparing' && (
         <div className="live-voice-actions">
-          <button className="button button-outline" type="button" disabled>
+          <button
+            className="button button-outline"
+            type="button"
+            aria-label="Preparing audio"
+            disabled
+          >
             <LoaderCircle className="loading-spinner" size={14} aria-hidden="true" />
             Preparing audio…
           </button>
@@ -336,12 +384,20 @@ export function LiveVoiceCapturePanel({ sessionId, client }: LiveVoiceCapturePan
       {captureState === 'result' && (
         <>
           <div className="live-voice-transcript" aria-labelledby="live-transcript-heading">
-            <h3 id="live-transcript-heading">Backend transcript result</h3>
+            <h3
+              ref={transcriptHeadingRef}
+              id="live-transcript-heading"
+              className="live-voice-heading-focus"
+              tabIndex={-1}
+            >
+              Backend transcript result
+            </h3>
             <p>{transcript || 'The backend returned an empty transcript.'}</p>
           </div>
           <button
             className="button button-outline live-voice-action"
             type="button"
+            aria-label="Clear voice result"
             onClick={() => void discardRecording()}
           >
             Clear voice result

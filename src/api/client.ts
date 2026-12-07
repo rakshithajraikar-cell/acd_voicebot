@@ -3,10 +3,12 @@ import {
   type ApprovalDecisionRequest,
   type ApprovalDecisionResponse,
   type ApiErrorPayload,
+  type ApiRequestOptions,
   type BackendSessionCreationRequest,
   type BackendSessionEvent,
   type BackendSessionResponse,
   type HealthCheckResponse,
+  type IdempotencyKey,
   type PipelineRunRequest,
   type PipelineRunResponse,
   type SessionCreationRequest,
@@ -28,21 +30,69 @@ import type {
   TranscriptEvent,
 } from '../types';
 
+// MOCK-ONLY ASSUMPTION: backend has not defined a client idempotency or request key format
+export type MockExecutorCall = Readonly<{
+  actionId: string;
+  sessionId: string;
+  idempotencyKey?: IdempotencyKey;
+}>;
+
+// MOCK-ONLY ASSUMPTION: backend has not defined a client idempotency or request key format
+let fallbackRequestKeyCounter = 0;
+
+/**
+ * Generates one stable client request / idempotency key per logical user action.
+ * Callers reuse the returned key on retry of the same failed action.
+ * // MOCK-ONLY ASSUMPTION: backend has not defined a client idempotency or request key format
+ */
+export function createActionRequestKey(scope: string): IdempotencyKey {
+  const randomUuid =
+    typeof globalThis.crypto?.randomUUID === 'function' ? globalThis.crypto.randomUUID() : null;
+  if (randomUuid) {
+    return `req-${scope}-${randomUuid}`;
+  }
+  fallbackRequestKeyCounter += 1;
+  return `req-${scope}-${fallbackRequestKeyCounter}`;
+}
+
 /**
  * Typed boundary for backend session, event, pipeline, approval-decision, and health routes.
  */
 export interface ApiClient {
-  createSession(request: SessionCreationRequest): Promise<SessionMutationResponse>;
-  startSession(request: SessionRetrievalRequest): Promise<SessionMutationResponse>;
-  endSession(request: SessionRetrievalRequest): Promise<SessionMutationResponse>;
-  getSession(request: SessionRetrievalRequest): Promise<SessionRetrievalResponse>;
+  createSession(
+    request: SessionCreationRequest,
+    options?: ApiRequestOptions,
+  ): Promise<SessionMutationResponse>;
+  startSession(
+    request: SessionRetrievalRequest,
+    options?: ApiRequestOptions,
+  ): Promise<SessionMutationResponse>;
+  endSession(
+    request: SessionRetrievalRequest,
+    options?: ApiRequestOptions,
+  ): Promise<SessionMutationResponse>;
+  getSession(
+    request: SessionRetrievalRequest,
+    options?: ApiRequestOptions,
+  ): Promise<SessionRetrievalResponse>;
   subscribeToSessionEvents(
     request: SessionRetrievalRequest,
     handlers: SessionEventStreamHandlers,
   ): () => void;
-  runPipeline?(request: SessionRetrievalRequest & PipelineRunRequest): Promise<PipelineRunResponse>;
+  runPipeline?(
+    request: SessionRetrievalRequest & PipelineRunRequest,
+    options?: ApiRequestOptions,
+  ): Promise<PipelineRunResponse>;
   /** Transports the published decision schema; it does not prove workflow or executor effects. */
-  submitApprovalDecision?(request: ApprovalDecisionRequest): Promise<ApprovalDecisionResponse>;
+  submitApprovalDecision?(
+    request: ApprovalDecisionRequest,
+    options?: ApiRequestOptions,
+  ): Promise<ApprovalDecisionResponse>;
+  setDemoScenario?(scenario: DemoScenario): void;
+  getDemoScenario?(): DemoScenario;
+  /** Demo-mode executor call counter for tests verifying at-most-once execution. */
+  getExecutionCount?(): number;
+  getExecutionCalls?(): readonly MockExecutorCall[];
   healthCheck(): Promise<HealthCheckResponse>;
 }
 
@@ -63,28 +113,62 @@ export type MockApiClientResponses = Readonly<{
 export type MockApiScenario =
   'success' | 'session-not-found' | 'server-error' | 'network-failure' | 'transient-error';
 
-export type MockJourneyOutcome = 'completion' | 'rejection' | 'timeout';
+export type ClientMode = 'demo' | 'live';
+
+export type DemoScenario = 'completion' | 'rejection' | 'timeout-recovery'; // MOCK-ONLY ASSUMPTION: confirm with backend
+export type MockJourneyOutcome = DemoScenario | 'timeout'; // MOCK-ONLY ASSUMPTION: confirm with backend
+
+export type DemoScenarioDefinition = Readonly<{
+  scenario: DemoScenario;
+  label: string;
+  description: string;
+  sessionId: string;
+  sessionTitle: string;
+  createdAt: string;
+  baseTimestampMs: number;
+  actionId: string;
+  toolName: string;
+  riskLevel: string;
+  operationSummary: string;
+  inputText: string;
+  summaryText: string;
+  initialFailureKind?: 'timeout';
+  initialFailureDelayMs?: number;
+  executionDelayMs: number;
+  outcomes: readonly string[];
+  eventDelaysMs: readonly number[];
+  events: readonly SessionStreamMessage[];
+  completionEvent?: SessionStreamMessage;
+}>;
 
 export type MockApiClientOptions = Readonly<{
   scenario?: MockApiScenario;
+  demoScenario?: DemoScenario;
   journeyOutcome?: MockJourneyOutcome;
   responses?: MockApiClientResponses;
   createId?: () => string;
 }>;
 
 export type BackendMockApiClientOptions = MockApiClientOptions &
-  Readonly<{ simulateDisconnectReplay?: boolean }>;
+  Readonly<{ simulateDisconnectReplay?: boolean; deferStreamUntilPipeline?: boolean }>;
 
 export type HttpApiClientOptions = Readonly<{
   baseUrl?: string;
   fetchImpl?: typeof fetch;
   eventSourceFactory?: (url: string) => EventSource;
+  requestTimeoutMs?: number;
 }>;
 
 export type ApiClientConfiguration =
-  | Readonly<{ mode: 'mock'; scenario?: MockApiScenario }>
-  | Readonly<{ mode: 'backend-mock'; simulateDisconnectReplay?: boolean }>
-  | Readonly<{ mode: 'live'; baseUrl?: string }>;
+  | Readonly<{
+      mode: 'demo';
+      scenario?: MockApiScenario;
+      demoScenario?: DemoScenario;
+      simulateDisconnectReplay?: boolean;
+      streamEvents?: boolean; // MOCK-ONLY ASSUMPTION: confirm with backend
+      deferStreamUntilPipeline?: boolean; // MOCK-ONLY ASSUMPTION: confirm with backend
+    }>
+  | Readonly<{ mode: 'live'; baseUrl: string }>;
 
 const maxRememberedStreamEventIds = 5000;
 const maxReconnectAttempts = 5;
@@ -307,6 +391,7 @@ function toSessionStreamMessage(source: BackendSessionEvent): SessionStreamMessa
       ),
     ]);
   }
+  // MOCK-ONLY ASSUMPTION: confirm with backend (event_type names and payload keys below are not yet locked in backend contract)
   if (eventType === 'tool_approval_required') {
     const riskLevel = textFrom('risk_level');
     const reason = textFrom('message');
@@ -335,6 +420,19 @@ function toSessionStreamMessage(source: BackendSessionEvent): SessionStreamMessa
       approvalRequest,
     );
   }
+  // MOCK-ONLY ASSUMPTION: confirm with backend
+  if (eventType === 'tool_executing') {
+    return message(
+      toBackendWorkflowEvent(
+        source,
+        'tool-execution',
+        textFrom('tool_name') ? `${textFrom('tool_name')} execution` : 'Action execution',
+        'running',
+        textFrom('message') || 'Executing the approved action…',
+      ),
+    );
+  }
+  // MOCK-ONLY ASSUMPTION: confirm with backend
   if (eventType === 'tool_executed') {
     const result = isRecord(payload.result) ? payload.result : {};
     return message(
@@ -347,6 +445,7 @@ function toSessionStreamMessage(source: BackendSessionEvent): SessionStreamMessa
       ),
     );
   }
+  // MOCK-ONLY ASSUMPTION: confirm with backend
   if (eventType === 'tool_execution_failed') {
     return message(
       toBackendWorkflowEvent(
@@ -358,12 +457,77 @@ function toSessionStreamMessage(source: BackendSessionEvent): SessionStreamMessa
       ),
     );
   }
+  // MOCK-ONLY ASSUMPTION: confirm with backend
+  if (eventType === 'approval_resolved') {
+    const actionId = textFrom('action_id').trim();
+    const status = textFrom('status');
+    const toolStatus = textFrom('tool_status');
+    const toolName = textFrom('tool_name').trim();
+    const isRejected = status === 'rejected_by_user' || toolStatus === 'cancelled';
+    const approvalEvent = toBackendWorkflowEvent(
+      source,
+      actionId || 'approval',
+      toolName || 'Tool approval',
+      isRejected ? 'rejected' : 'succeeded',
+      isRejected ? 'Approval rejected; action will not execute.' : 'Approval decision recorded.',
+    );
+
+    if (isRejected) {
+      return message(approvalEvent);
+    }
+
+    const executionStatus =
+      toolStatus === 'executed' || status === 'approved_and_executed'
+        ? 'succeeded'
+        : toolStatus === 'failed'
+          ? 'failed'
+          : toolStatus === 'executing' || status === 'approved'
+            ? 'running'
+            : null;
+    if (!executionStatus) {
+      return message(approvalEvent);
+    }
+
+    const executionEvent = toBackendWorkflowEvent(
+      source,
+      'tool-execution',
+      toolName ? `${toolName} execution` : 'Action execution',
+      executionStatus,
+      textFrom('message') ||
+        (executionStatus === 'running'
+          ? 'Executing the approved action…'
+          : executionStatus === 'succeeded'
+            ? 'The approved action completed.'
+            : 'The action execution failed.'),
+    );
+    return message(approvalEvent, [executionEvent]);
+  }
   if (eventType.startsWith('session_')) {
     const state = textFrom('to_state') || eventType.slice('session_'.length);
     return message(transcript('system', `Backend session ${state}.`));
   }
 
   return message(transcript('system', `Backend event: ${eventType.split('_').join(' ')}.`));
+}
+
+function extractHttpErrorMessage(payload: unknown, status: number | undefined): string {
+  if (isApiErrorPayload(payload)) {
+    return (
+      payload.error.message_safe_for_user ?? payload.error.message ?? 'The API request failed.'
+    );
+  }
+  if (isRecord(payload) && isRecord(payload.error)) {
+    const safeMessage = payload.error.message_safe_for_user;
+    const message = payload.error.message;
+    if (typeof safeMessage === 'string' && safeMessage.trim()) return safeMessage;
+    if (typeof message === 'string' && message.trim()) return message;
+  }
+  if (isRecord(payload) && typeof payload.detail === 'string' && payload.detail.trim()) {
+    return payload.detail;
+  }
+  return status !== undefined
+    ? `API request failed with status ${status}.`
+    : 'The API request failed.';
 }
 
 export class ApiClientError extends Error {
@@ -374,16 +538,284 @@ export class ApiClientError extends Error {
     message?: string,
     public readonly cause?: unknown,
   ) {
-    const errorMessage = isApiErrorPayload(payload)
-      ? (payload.error.message_safe_for_user ?? payload.error.message ?? 'The API request failed.')
-      : `API request failed with status ${status}.`;
-    super(message ?? errorMessage);
+    super(message ?? extractHttpErrorMessage(payload, status));
     this.name = 'ApiClientError';
   }
 
   get apiError(): ApiErrorPayload | undefined {
     return isApiErrorPayload(this.payload) ? this.payload : undefined;
   }
+}
+
+const DEFAULT_DEMO_CREATED_AT = '2026-10-30T10:42:00.000Z';
+const DEFAULT_DEMO_EPOCH_MS = Date.parse(DEFAULT_DEMO_CREATED_AT);
+
+export const DEMO_SCENARIO_ORDER: readonly DemoScenario[] = [
+  'completion',
+  'rejection',
+  'timeout-recovery',
+];
+
+function normalizeDemoScenario(value: MockJourneyOutcome | undefined): DemoScenario {
+  if (value === 'timeout' || value === 'timeout-recovery') {
+    return 'timeout-recovery';
+  }
+  if (value === 'rejection') {
+    return 'rejection';
+  }
+  return 'completion';
+}
+
+function buildScenarioDefinition(
+  spec: Readonly<{
+    scenario: DemoScenario;
+    label: string;
+    description: string;
+    sessionId: string;
+    sessionTitle: string;
+    createdAt: string;
+    actionId: string;
+    toolName: string;
+    riskLevel: string;
+    operationSummary: string;
+    inputText: string;
+    interimText: string;
+    summaryText: string;
+    planStepTitle: string;
+    planDetail: string;
+    initialFailureKind?: 'timeout';
+    initialFailureDelayMs?: number;
+    executionDelayMs: number;
+    outcomes: readonly string[];
+    completionText?: string;
+    eventDelaysMs: readonly [number, number, number, number, number];
+  }>,
+): DemoScenarioDefinition {
+  const baseTimestampMs = Date.parse(spec.createdAt);
+  const ts = (stepOffset: number) => new Date(baseTimestampMs + stepOffset * 1000).toISOString();
+  const workflowId = `demo-${spec.scenario}-wf`;
+  const userSegmentId = `demo-${spec.scenario}-user-seg`;
+
+  const events: readonly SessionStreamMessage[] = [
+    {
+      eventId: `demo-${spec.scenario}-evt-1`,
+      sequence: 1,
+      event: {
+        type: 'user',
+        id: `demo-${spec.scenario}-evt-1`,
+        segmentId: userSegmentId,
+        isFinal: false,
+        revision: 1,
+        timestamp: ts(1),
+        speaker: 'You',
+        text: spec.interimText,
+      },
+    },
+    {
+      eventId: `demo-${spec.scenario}-evt-2`,
+      sequence: 2,
+      event: {
+        type: 'user',
+        id: `demo-${spec.scenario}-evt-2`,
+        segmentId: userSegmentId,
+        isFinal: true,
+        revision: 2,
+        timestamp: ts(2),
+        speaker: 'You',
+        text: spec.inputText,
+      },
+    },
+    {
+      eventId: `demo-${spec.scenario}-evt-3`,
+      sequence: 3,
+      event: {
+        type: 'workflow',
+        id: `demo-${spec.scenario}-evt-3`,
+        workflowId,
+        stepId: 'read-document',
+        stepTitle: 'Read document',
+        status: 'processing',
+        timestamp: ts(3),
+        detail: 'Analyzing request in deterministic demo mode.',
+      },
+    },
+    {
+      eventId: `demo-${spec.scenario}-evt-4`,
+      sequence: 4,
+      event: {
+        type: 'workflow',
+        id: `demo-${spec.scenario}-evt-4`,
+        workflowId,
+        stepId: 'read-document',
+        stepTitle: 'Read document',
+        status: 'plan_ready',
+        timestamp: ts(4),
+        detail: spec.summaryText,
+      },
+      relatedEvents: [
+        {
+          type: 'workflow',
+          id: `demo-${spec.scenario}-evt-4b`,
+          workflowId,
+          stepId: 'prepare-action',
+          stepTitle: spec.planStepTitle,
+          status: 'plan_ready',
+          timestamp: ts(4),
+          detail: spec.planDetail,
+        },
+      ],
+    },
+    {
+      eventId: `demo-${spec.scenario}-evt-5`,
+      sequence: 5,
+      event: {
+        type: 'workflow',
+        id: `demo-${spec.scenario}-evt-5`,
+        workflowId,
+        stepId: spec.actionId,
+        stepTitle: spec.toolName,
+        status: 'awaiting-approval',
+        timestamp: ts(5),
+        detail: spec.operationSummary,
+      },
+      approvalRequest: {
+        eventId: `demo-${spec.scenario}-evt-5`,
+        sessionId: spec.sessionId,
+        actionId: spec.actionId,
+        toolName: spec.toolName,
+        riskLevel: spec.riskLevel,
+        message: spec.operationSummary,
+      },
+    },
+  ];
+
+  const completionEvent: SessionStreamMessage | undefined = spec.completionText
+    ? {
+        eventId: `demo-${spec.scenario}-evt-6`,
+        sequence: 6,
+        event: {
+          type: 'assistant',
+          id: `demo-${spec.scenario}-evt-6`,
+          segmentId: `demo-${spec.scenario}-assistant-seg`,
+          isFinal: true,
+          revision: 1,
+          timestamp: ts(6),
+          speaker: 'Co-Pilot',
+          text: spec.completionText,
+        },
+      }
+    : undefined;
+
+  return {
+    scenario: spec.scenario,
+    label: spec.label,
+    description: spec.description,
+    sessionId: spec.sessionId,
+    sessionTitle: spec.sessionTitle,
+    createdAt: spec.createdAt,
+    baseTimestampMs,
+    actionId: spec.actionId,
+    toolName: spec.toolName,
+    riskLevel: spec.riskLevel,
+    operationSummary: spec.operationSummary,
+    inputText: spec.inputText,
+    summaryText: spec.summaryText,
+    ...(spec.initialFailureKind ? { initialFailureKind: spec.initialFailureKind } : {}),
+    ...(spec.initialFailureDelayMs !== undefined
+      ? { initialFailureDelayMs: spec.initialFailureDelayMs }
+      : {}),
+    executionDelayMs: spec.executionDelayMs,
+    outcomes: spec.outcomes,
+    eventDelaysMs: spec.eventDelaysMs,
+    events,
+    ...(completionEvent ? { completionEvent } : {}),
+  };
+}
+
+const DEMO_SCENARIOS: Readonly<Record<DemoScenario, DemoScenarioDefinition>> = {
+  completion: buildScenarioDefinition({
+    scenario: 'completion',
+    label: 'Completion',
+    description:
+      'Transcript, plan, approval, Approve, execution, and success. Simulated, not real backend enforcement.',
+    sessionId: 'demo-session-completion',
+    sessionTitle: 'Document summary — completion demo',
+    createdAt: '2026-12-06T10:00:00.000Z',
+    actionId: 'demo-action-completion-001',
+    toolName: 'save_note',
+    riskLevel: 'B',
+    operationSummary: 'Save generated summary to workspace notes',
+    inputText: 'Summarize the Q4 planning document and save a note.',
+    interimText: 'Summarize the Q4 planning document',
+    summaryText:
+      'Mock summary: Q4 priorities cover onboarding speed, accessibility audit, and reliability.',
+    planStepTitle: 'Prepare summary note',
+    planDetail: 'Draft structured summary ready for approval.',
+    executionDelayMs: 120,
+    outcomes: ['transcript', 'plan', 'approval', 'approve', 'execution', 'success'],
+    completionText: 'Summary note completed in demo mode. Simulated, not real backend enforcement.',
+    eventDelaysMs: [60, 120, 120, 140, 140],
+  }),
+  rejection: buildScenarioDefinition({
+    scenario: 'rejection',
+    label: 'Rejection',
+    description:
+      'Transcript, plan, approval, Reject -> "Rejected. No action was taken." with zero execution calls. Simulated, not real backend enforcement.',
+    sessionId: 'demo-session-rejection',
+    sessionTitle: 'Archived cleanup — rejection demo',
+    createdAt: '2026-12-06T10:05:00.000Z',
+    actionId: 'demo-action-rejection-001',
+    toolName: 'delete_archived_notes',
+    riskLevel: 'C',
+    operationSummary: 'Delete archived workspace notes',
+    inputText: 'Review archived notes and prepare cleanup.',
+    interimText: 'Review archived notes',
+    summaryText: 'Found 3 archived notes eligible for removal after explicit approval.',
+    planStepTitle: 'Propose cleanup step',
+    planDetail: 'Propose removing archived notes pending explicit decision.',
+    executionDelayMs: 0,
+    outcomes: ['transcript', 'plan', 'approval', 'reject', 'rejected'],
+    eventDelaysMs: [60, 120, 120, 140, 140],
+  }),
+  'timeout-recovery': buildScenarioDefinition({
+    scenario: 'timeout-recovery',
+    label: 'Timeout recovery',
+    description:
+      'First attempt times out; explicit Retry triggers second attempt that succeeds. Simulated, not real backend enforcement.',
+    sessionId: 'demo-session-timeout-recovery',
+    sessionTitle: 'Risk summary — timeout recovery demo',
+    createdAt: '2026-12-06T10:10:00.000Z',
+    actionId: 'demo-action-timeout-001',
+    toolName: 'save_note',
+    riskLevel: 'B',
+    operationSummary: 'Save risk summary after retry recovery',
+    inputText: 'Summarize project risks and save a recovery note.',
+    interimText: 'Summarize project risks',
+    summaryText:
+      'Mock summary after retry: dependency freeze, SSE replay test coverage, and release sign-off.',
+    planStepTitle: 'Prepare recovery summary note',
+    planDetail: 'Summary note prepared after explicit retry.',
+    initialFailureKind: 'timeout',
+    initialFailureDelayMs: 180,
+    executionDelayMs: 120,
+    outcomes: [
+      'timeout',
+      'retry',
+      'transcript',
+      'plan',
+      'approval',
+      'approve',
+      'execution',
+      'success',
+    ],
+    completionText:
+      'Recovery summary note completed in demo mode after retry. Simulated, not real backend enforcement.',
+    eventDelaysMs: [60, 120, 120, 140, 140],
+  }),
+};
+
+export function getDemoScenarioDefinition(scenario: DemoScenario): DemoScenarioDefinition {
+  return DEMO_SCENARIOS[scenario];
 }
 
 /**
@@ -395,22 +827,45 @@ export class MockApiClient implements ApiClient {
   private readonly responses: MockApiClientResponses;
   private readonly sessions = new Map<string, Session>();
   private readonly createId: () => string;
-  private readonly journeyOutcome: MockJourneyOutcome;
-  private readonly mockApprovals = new Map<
+  private demoScenario: DemoScenario;
+  private scenarioDefinition: DemoScenarioDefinition;
+  private readonly usesCustomCreateId: boolean;
+  protected readonly mockApprovals = new Map<
     string,
     Readonly<{ sessionId: string; status: 'pending' | 'rejected' | 'completed' }>
   >();
-  private hasTimedOutJourneyRequest = false;
+  protected readonly executedActionIds = new Set<string>();
+  protected readonly approvalResponsesByKey = new Map<string, ApprovalDecisionResponse>();
+  private mockExecutorCallCount = 0;
+  private readonly mockExecutorCalls: MockExecutorCall[] = [];
+  protected hasTimedOutJourneyRequest = false;
   private transientErrorReturned = false;
+  private lifecycleTick = 0;
+  private generatedCounter = 0;
 
   constructor(options: MockApiClientOptions = {}) {
     this.scenario = options.scenario ?? 'success';
-    this.journeyOutcome = options.journeyOutcome ?? 'completion';
-    this.createId = options.createId ?? (() => globalThis.crypto.randomUUID());
+    this.demoScenario = normalizeDemoScenario(options.journeyOutcome ?? options.demoScenario);
+    this.scenarioDefinition = DEMO_SCENARIOS[this.demoScenario];
+    this.usesCustomCreateId = Boolean(options.createId);
+    this.createId =
+      options.createId ??
+      (() => {
+        this.generatedCounter += 1;
+        let candidate =
+          this.generatedCounter === 1
+            ? this.scenarioDefinition.sessionId
+            : `${this.scenarioDefinition.sessionId}-${this.generatedCounter}`;
+        while (this.sessions.has(candidate)) {
+          this.generatedCounter += 1;
+          candidate = `${this.scenarioDefinition.sessionId}-${this.generatedCounter}`;
+        }
+        return candidate;
+      });
     const sampleSession = createSession(
       'session-001',
       'Product design review',
-      new Date('2026-10-30T10:42:00.000Z'),
+      new Date(DEFAULT_DEMO_CREATED_AT),
     );
     this.sessions.set(sampleSession.id, sampleSession);
     this.responses = options.responses ?? {
@@ -419,43 +874,71 @@ export class MockApiClient implements ApiClient {
     };
   }
 
-  async createSession(request: SessionCreationRequest): Promise<SessionMutationResponse> {
+  async createSession(
+    request: SessionCreationRequest,
+    _options?: ApiRequestOptions,
+  ): Promise<SessionMutationResponse> {
+    void _options;
     this.raiseConfiguredError();
     const title = request.title.trim();
     if (!title) {
       throw createMockHttpError(400, 'INVALID_REQUEST', 'Enter a title before creating a session.');
     }
 
-    const session = createSession(this.createId(), title);
+    const session = createSession(
+      this.createId(),
+      title,
+      new Date(this.scenarioDefinition.baseTimestampMs),
+    );
     this.sessions.set(session.id, session);
     return session;
   }
 
-  async startSession(request: SessionRetrievalRequest): Promise<SessionMutationResponse> {
+  async startSession(
+    request: SessionRetrievalRequest,
+    _options?: ApiRequestOptions,
+  ): Promise<SessionMutationResponse> {
+    void _options;
     this.raiseConfiguredError();
     const session = this.requireSession(request.session_id);
     if (session.status !== 'ready') {
       throw createMockHttpError(409, 'INVALID_SESSION_STATE', 'Only a ready session can start.');
     }
 
-    const updatedSession = startSession(session);
+    this.lifecycleTick += 1;
+    const updatedSession = startSession(
+      session,
+      new Date(this.scenarioDefinition.baseTimestampMs + this.lifecycleTick * 1000),
+    );
     this.sessions.set(session.id, updatedSession);
     return updatedSession;
   }
 
-  async endSession(request: SessionRetrievalRequest): Promise<SessionMutationResponse> {
+  async endSession(
+    request: SessionRetrievalRequest,
+    _options?: ApiRequestOptions,
+  ): Promise<SessionMutationResponse> {
+    void _options;
     this.raiseConfiguredError();
     const session = this.requireSession(request.session_id);
     if (session.status !== 'active') {
       throw createMockHttpError(409, 'INVALID_SESSION_STATE', 'Only an active session can end.');
     }
 
-    const updatedSession = endSession(session);
+    this.lifecycleTick += 1;
+    const updatedSession = endSession(
+      session,
+      new Date(this.scenarioDefinition.baseTimestampMs + this.lifecycleTick * 1000),
+    );
     this.sessions.set(session.id, updatedSession);
     return updatedSession;
   }
 
-  async getSession(request: SessionRetrievalRequest): Promise<SessionRetrievalResponse> {
+  async getSession(
+    request: SessionRetrievalRequest,
+    _options?: ApiRequestOptions,
+  ): Promise<SessionRetrievalResponse> {
+    void _options;
     this.raiseConfiguredError(request);
     return this.responses.session;
   }
@@ -476,7 +959,9 @@ export class MockApiClient implements ApiClient {
 
   async runPipeline(
     request: SessionRetrievalRequest & PipelineRunRequest,
+    _options?: ApiRequestOptions,
   ): Promise<PipelineRunResponse> {
+    void _options;
     this.raiseConfiguredError({ session_id: request.session_id });
     const session = this.requireSession(request.session_id);
     if (session.status !== 'active') {
@@ -487,17 +972,20 @@ export class MockApiClient implements ApiClient {
       );
     }
 
-    if (this.journeyOutcome === 'timeout' && !this.hasTimedOutJourneyRequest) {
+    if (this.demoScenario === 'timeout-recovery' && !this.hasTimedOutJourneyRequest) {
       this.hasTimedOutJourneyRequest = true;
       throw createMockTimeoutError();
     }
 
-    const actionId = `mock-action-${session.id}`;
+    const actionId =
+      this.usesCustomCreateId || session.id !== this.scenarioDefinition.sessionId
+        ? `mock-action-${session.id}`
+        : this.scenarioDefinition.actionId;
     this.mockApprovals.set(actionId, { sessionId: session.id, status: 'pending' });
-    const transcript = request.input_text?.trim() || 'Summarize the selected document.';
-    const summary =
-      'Mock summary: the document outlines the project goals, key milestones, and next steps.';
+    const transcript = request.input_text?.trim() || this.scenarioDefinition.inputText;
+    const summary = this.scenarioDefinition.summaryText;
 
+    // MOCK-ONLY ASSUMPTION: confirm with backend
     return {
       session_id: session.id,
       status: 'waiting_approval',
@@ -508,7 +996,7 @@ export class MockApiClient implements ApiClient {
       workflow: {
         approval_required: true,
         action_id: actionId,
-        outcome: this.journeyOutcome,
+        outcome: this.demoScenario,
       },
       steps: [
         { module: 'audio', status: 'succeeded', output: { source: 'mock' } },
@@ -526,7 +1014,16 @@ export class MockApiClient implements ApiClient {
 
   async submitApprovalDecision(
     request: ApprovalDecisionRequest,
+    options?: ApiRequestOptions,
   ): Promise<ApprovalDecisionResponse> {
+    const idempotencyKey = options?.idempotencyKey;
+    if (idempotencyKey) {
+      const existing = this.approvalResponsesByKey.get(idempotencyKey);
+      if (existing && existing.action_id === request.action_id) {
+        return existing;
+      }
+    }
+
     const approval = this.mockApprovals.get(request.action_id);
     if (!approval || (request.session_id && request.session_id !== approval.sessionId)) {
       throw createMockHttpError(404, 'APPROVAL_NOT_FOUND', 'Mock approval was not found.');
@@ -540,15 +1037,17 @@ export class MockApiClient implements ApiClient {
           'A rejected mock approval cannot be approved.',
         );
       }
-      return {
+      const rejectedResponse: ApprovalDecisionResponse = {
         action_id: request.action_id,
         status: 'rejected_by_user',
         message:
-          'Rejected, no action taken. No tool was executed; simulated, not real backend enforcement.',
+          'Rejected. No action was taken. Simulated, not real backend enforcement; local rejection does not prove backend safety.',
       };
+      if (idempotencyKey) this.approvalResponsesByKey.set(idempotencyKey, rejectedResponse);
+      return rejectedResponse;
     }
 
-    if (approval.status === 'completed') {
+    if (approval.status === 'completed' || this.executedActionIds.has(request.action_id)) {
       if (!request.approved) {
         throw createMockHttpError(
           409,
@@ -556,37 +1055,124 @@ export class MockApiClient implements ApiClient {
           'The mock approval has already completed.',
         );
       }
-      return {
+      const completedResponse: ApprovalDecisionResponse = {
         action_id: request.action_id,
         status: 'simulated_completed',
         message:
-          'Mock summary ready. No note was persisted; simulated, not real backend enforcement.',
+          'Mock summary ready. No note was persisted. Simulated, not real backend enforcement.',
       };
+      if (idempotencyKey) this.approvalResponsesByKey.set(idempotencyKey, completedResponse);
+      return completedResponse;
     }
 
-    if (!request.approved || this.journeyOutcome === 'rejection') {
+    // Guard: Reject (approved === false) and rejection scenarios must never call the
+    // action-execution function in MockApiClient or any other client; return rejection only.
+    if (!request.approved || this.demoScenario === 'rejection') {
       this.mockApprovals.set(request.action_id, {
         sessionId: approval.sessionId,
         status: 'rejected',
       });
-      return {
+      // MOCK-ONLY ASSUMPTION: confirm with backend
+      const rejectedResponse: ApprovalDecisionResponse = {
         action_id: request.action_id,
         status: 'rejected_by_user',
         message:
-          'Rejected, no action taken. No tool was executed; simulated, not real backend enforcement.',
+          'Rejected. No action was taken. Simulated, not real backend enforcement; local rejection does not prove backend safety.',
       };
+      if (idempotencyKey) this.approvalResponsesByKey.set(idempotencyKey, rejectedResponse);
+      return rejectedResponse;
     }
 
-    this.mockApprovals.set(request.action_id, {
-      sessionId: approval.sessionId,
-      status: 'completed',
+    // Execution runs at most once per approved action, after passing the rejection guard above.
+    const executedResponse = this.executeMockAction(
+      request.action_id,
+      approval.sessionId,
+      idempotencyKey,
+    );
+    if (idempotencyKey) this.approvalResponsesByKey.set(idempotencyKey, executedResponse);
+    return executedResponse;
+  }
+
+  setDemoScenario(scenario: DemoScenario): void {
+    this.demoScenario = scenario;
+    this.scenarioDefinition = DEMO_SCENARIOS[scenario];
+    this.hasTimedOutJourneyRequest = false;
+    this.mockApprovals.clear();
+    this.executedActionIds.clear();
+    this.approvalResponsesByKey.clear();
+    this.mockExecutorCallCount = 0;
+    this.mockExecutorCalls.length = 0;
+    this.lifecycleTick = 0;
+    this.generatedCounter = 0;
+  }
+
+  getExecutionCount(): number {
+    return this.mockExecutorCallCount;
+  }
+
+  getExecutionCalls(): readonly MockExecutorCall[] {
+    return [...this.mockExecutorCalls];
+  }
+
+  getDemoScenario(): DemoScenario {
+    return this.demoScenario;
+  }
+
+  protected getScenarioDefinition(): DemoScenarioDefinition {
+    return this.scenarioDefinition;
+  }
+
+  protected getMockActionId(sessionId: string): string {
+    return this.usesCustomCreateId || sessionId !== this.scenarioDefinition.sessionId
+      ? `mock-action-${sessionId}`
+      : this.scenarioDefinition.actionId;
+  }
+
+  /** Synchronously seeds the deterministic scenario session and pending approval for demo playback. */
+  prepareDemoScenarioApproval(): void {
+    const scenarioSession = createSession(
+      this.scenarioDefinition.sessionId,
+      this.scenarioDefinition.sessionTitle,
+      new Date(this.scenarioDefinition.createdAt),
+    );
+    const activeScenarioSession = startSession(
+      scenarioSession,
+      new Date(this.scenarioDefinition.baseTimestampMs + 1000),
+    );
+    this.sessions.set(activeScenarioSession.id, activeScenarioSession);
+    this.mockApprovals.set(this.scenarioDefinition.actionId, {
+      sessionId: activeScenarioSession.id,
+      status: 'pending',
     });
-    return {
-      action_id: request.action_id,
+  }
+
+  protected executeMockAction(
+    actionId: string,
+    sessionId: string,
+    idempotencyKey?: IdempotencyKey,
+  ): ApprovalDecisionResponse {
+    const completionResponse: ApprovalDecisionResponse = {
+      action_id: actionId,
       status: 'simulated_completed',
       message:
-        'Mock summary ready. No note was persisted; simulated, not real backend enforcement.',
+        'Mock summary ready. No note was persisted. Simulated, not real backend enforcement.',
     };
+    if (this.executedActionIds.has(actionId)) {
+      return completionResponse;
+    }
+    this.executedActionIds.add(actionId);
+    this.mockExecutorCallCount += 1;
+    this.mockExecutorCalls.push({
+      actionId,
+      sessionId,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+    });
+    this.mockApprovals.set(actionId, {
+      sessionId,
+      status: 'completed',
+    });
+    // MOCK-ONLY ASSUMPTION: confirm with backend
+    return completionResponse;
   }
 
   protected requireSession(sessionId: string): Session {
@@ -610,7 +1196,7 @@ export class MockApiClient implements ApiClient {
     this.sessions.set(session.id, session);
   }
 
-  private raiseConfiguredError(request?: SessionRetrievalRequest): void {
+  protected raiseConfiguredError(request?: SessionRetrievalRequest): void {
     if (this.scenario === 'transient-error' && !this.transientErrorReturned) {
       this.transientErrorReturned = true;
       throw createMockHttpError(500, 'TEMPORARY_SERVER_ERROR', 'Temporary mock server failure.');
@@ -645,31 +1231,69 @@ type BackendMockStreamRun = {
 export class BackendMockApiClient extends MockApiClient {
   private readonly eventListeners = new Map<string, Set<SessionEventStreamHandlers>>();
   private readonly streamRuns = new Map<string, BackendMockStreamRun>();
+  private readonly pendingPipelineStreams = new Map<string, string>();
+  private readonly executionTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private nextEventId = 1;
   private readonly nextSequenceBySession = new Map<string, number>();
   private readonly streamDelayMs = 180;
   private readonly simulateDisconnectReplay: boolean;
+  private readonly deferStreamUntilPipeline: boolean;
+  private explicitDemoScenario: DemoScenario | null;
 
   constructor(options: BackendMockApiClientOptions = {}) {
     super(options);
     this.simulateDisconnectReplay = options.simulateDisconnectReplay ?? false;
-    this.storeSession(startSession(createSession('session-demo', 'Product design review')));
+    this.deferStreamUntilPipeline = options.deferStreamUntilPipeline ?? false;
+    this.explicitDemoScenario = options.demoScenario ?? null;
+    this.storeSession(
+      startSession(
+        createSession('session-demo', 'Product design review', new Date(DEFAULT_DEMO_CREATED_AT)),
+        new Date(DEFAULT_DEMO_EPOCH_MS + 1000),
+      ),
+    );
   }
 
-  override async startSession(request: SessionRetrievalRequest): Promise<SessionMutationResponse> {
-    const session = await super.startSession(request);
-    this.startDemoStream(session.id, session.title);
+  override setDemoScenario(scenario: DemoScenario): void {
+    for (const sessionId of this.streamRuns.keys()) {
+      this.stopDemoStream(sessionId);
+    }
+    for (const timer of this.executionTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.executionTimers.clear();
+    this.pendingPipelineStreams.clear();
+    this.nextSequenceBySession.clear();
+    this.explicitDemoScenario = scenario;
+    super.setDemoScenario(scenario);
+  }
+
+  override async startSession(
+    request: SessionRetrievalRequest,
+    options?: ApiRequestOptions,
+  ): Promise<SessionMutationResponse> {
+    const session = await super.startSession(request, options);
+    if (!this.deferStreamUntilPipeline) {
+      this.startDemoStream(session.id, session.title);
+    }
     return session;
   }
 
-  override async endSession(request: SessionRetrievalRequest): Promise<SessionMutationResponse> {
-    const session = await super.endSession(request);
+  override async endSession(
+    request: SessionRetrievalRequest,
+    options?: ApiRequestOptions,
+  ): Promise<SessionMutationResponse> {
+    const session = await super.endSession(request, options);
     this.publishLifecycleEvent(session.id, `Session "${session.title}" ended.`);
     this.stopDemoStream(session.id);
     return session;
   }
 
-  override async getSession(request: SessionRetrievalRequest): Promise<SessionRetrievalResponse> {
+  override async getSession(
+    request: SessionRetrievalRequest,
+    _options?: ApiRequestOptions,
+  ): Promise<SessionRetrievalResponse> {
+    void _options;
+    this.raiseConfiguredError(request);
     const session = this.getStoredSession(request.session_id);
     if (!session) {
       throw createMockHttpError(
@@ -681,6 +1305,122 @@ export class BackendMockApiClient extends MockApiClient {
     return session;
   }
 
+  override async runPipeline(
+    request: SessionRetrievalRequest & PipelineRunRequest,
+    options?: ApiRequestOptions,
+  ): Promise<PipelineRunResponse> {
+    const response = await super.runPipeline(request, options);
+    const definition = this.getScenarioDefinition();
+    const actionId = String(response.workflow.action_id);
+    if (this.eventListeners.get(request.session_id)?.size) {
+      this.emitScenarioEventsForSession(request.session_id, actionId, definition);
+    } else {
+      this.pendingPipelineStreams.set(request.session_id, actionId);
+    }
+    return response;
+  }
+
+  override async submitApprovalDecision(
+    request: ApprovalDecisionRequest,
+    options?: ApiRequestOptions,
+  ): Promise<ApprovalDecisionResponse> {
+    const idempotencyKey = options?.idempotencyKey;
+    if (idempotencyKey) {
+      const existing = this.approvalResponsesByKey.get(idempotencyKey);
+      if (existing && existing.action_id === request.action_id) {
+        return existing;
+      }
+    }
+
+    const approval = this.mockApprovals.get(request.action_id);
+    const listeners = approval ? this.eventListeners.get(approval.sessionId) : undefined;
+    const isRejected = !request.approved || this.getDemoScenario() === 'rejection';
+
+    if (
+      !listeners?.size ||
+      !approval ||
+      isRejected ||
+      approval.status !== 'pending' ||
+      this.executionTimers.has(request.action_id) ||
+      this.executedActionIds.has(request.action_id)
+    ) {
+      if (approval && !isRejected && this.executionTimers.has(request.action_id)) {
+        const inFlightResponse: ApprovalDecisionResponse = {
+          action_id: request.action_id,
+          status: 'approved',
+          message: 'Approval decision recorded. Simulated, not real backend enforcement.',
+        };
+        if (idempotencyKey) this.approvalResponsesByKey.set(idempotencyKey, inFlightResponse);
+        return inFlightResponse;
+      }
+      const response = await super.submitApprovalDecision(request, options);
+      if (listeners?.size && approval && isRejected) {
+        const def = this.getScenarioDefinition();
+        this.emitSessionEvent(approval.sessionId, {
+          type: 'workflow',
+          id: `demo-${def.scenario}-rejected-${request.action_id}`,
+          workflowId: `demo-${def.scenario}-wf`,
+          stepId: request.action_id,
+          stepTitle: def.toolName,
+          status: 'rejected',
+          timestamp: new Date(def.baseTimestampMs + 6000).toISOString(),
+          detail: 'Rejected. No action was taken.',
+        });
+      }
+      return response;
+    }
+
+    const definition = this.getScenarioDefinition();
+    const executionStartTime = new Date(definition.baseTimestampMs + 6000).toISOString();
+    const executionCompleteTime = new Date(definition.baseTimestampMs + 7000).toISOString();
+    this.emitSessionEvent(approval.sessionId, {
+      type: 'workflow',
+      id: `demo-${definition.scenario}-exec-start-${request.action_id}`,
+      workflowId: `demo-${definition.scenario}-wf`,
+      stepId: 'tool-execution',
+      stepTitle: `${definition.toolName} execution`,
+      status: 'running',
+      timestamp: executionStartTime,
+      detail: 'Executing the approved action…',
+    });
+
+    const timer = setTimeout(() => {
+      this.executionTimers.delete(request.action_id);
+      if (!this.eventListeners.get(approval.sessionId)?.size) return;
+      if (this.executedActionIds.has(request.action_id)) return;
+      const execResult = this.executeMockAction(
+        request.action_id,
+        approval.sessionId,
+        idempotencyKey,
+      );
+      this.emitSessionEvent(approval.sessionId, {
+        type: 'workflow',
+        id: `demo-${definition.scenario}-exec-done-${request.action_id}`,
+        workflowId: `demo-${definition.scenario}-wf`,
+        stepId: 'tool-execution',
+        stepTitle: `${definition.toolName} execution`,
+        status: 'succeeded',
+        timestamp: executionCompleteTime,
+        detail: execResult.message,
+      });
+      if (definition.completionEvent) {
+        this.deliverStreamMessage(
+          approval.sessionId,
+          this.createStreamMessage(approval.sessionId, definition.completionEvent.event),
+        );
+      }
+    }, definition.executionDelayMs);
+    this.executionTimers.set(request.action_id, timer);
+
+    const approvedResponse: ApprovalDecisionResponse = {
+      action_id: request.action_id,
+      status: 'approved',
+      message: 'Approval decision recorded. Simulated, not real backend enforcement.',
+    };
+    if (idempotencyKey) this.approvalResponsesByKey.set(idempotencyKey, approvedResponse);
+    return approvedResponse;
+  }
+
   override subscribeToSessionEvents(
     request: SessionRetrievalRequest,
     handlers: SessionEventStreamHandlers,
@@ -689,7 +1429,17 @@ export class BackendMockApiClient extends MockApiClient {
     listeners.add(handlers);
     this.eventListeners.set(request.session_id, listeners);
     handlers.onStatusChange?.('connected');
-    this.startDemoStream(request.session_id, this.getStoredSession(request.session_id)?.title);
+    const pendingActionId = this.pendingPipelineStreams.get(request.session_id);
+    if (pendingActionId) {
+      this.pendingPipelineStreams.delete(request.session_id);
+      this.emitScenarioEventsForSession(
+        request.session_id,
+        pendingActionId,
+        this.getScenarioDefinition(),
+      );
+    } else if (!this.deferStreamUntilPipeline) {
+      this.startDemoStream(request.session_id, this.getStoredSession(request.session_id)?.title);
+    }
     return () => {
       listeners.delete(handlers);
       if (listeners.size === 0) {
@@ -698,6 +1448,62 @@ export class BackendMockApiClient extends MockApiClient {
       }
       handlers.onStatusChange?.('disconnected');
     };
+  }
+
+  private emitScenarioEventsForSession(
+    sessionId: string,
+    actionId: string,
+    definition: DemoScenarioDefinition,
+  ): void {
+    this.stopDemoStream(sessionId);
+    const run: BackendMockStreamRun = {
+      eventIndex: 0,
+      timer: null,
+      completed: false,
+      reconnectSimulated: false,
+    };
+    this.streamRuns.set(sessionId, run);
+
+    const emitNextScenarioEvent = () => {
+      if (run.eventIndex >= definition.events.length) {
+        run.timer = null;
+        run.completed = true;
+        return;
+      }
+      const template = definition.events[run.eventIndex];
+      run.eventIndex += 1;
+      const event =
+        template.event.type === 'workflow' && template.approvalRequest
+          ? {
+              ...template.event,
+              stepId: actionId,
+            }
+          : template.event;
+      const approvalRequest = template.approvalRequest
+        ? {
+            ...template.approvalRequest,
+            sessionId,
+            actionId,
+          }
+        : undefined;
+      const msg: SessionStreamMessage = {
+        ...this.createStreamMessage(sessionId, event),
+        eventId: `${template.eventId}-${sessionId}`,
+        ...(template.relatedEvents ? { relatedEvents: template.relatedEvents } : {}),
+        ...(approvalRequest ? { approvalRequest } : {}),
+      };
+      this.deliverStreamMessage(sessionId, msg);
+      if (run.eventIndex < definition.events.length && this.eventListeners.get(sessionId)?.size) {
+        const delay = definition.eventDelaysMs[run.eventIndex] ?? this.streamDelayMs;
+        run.timer = setTimeout(emitNextScenarioEvent, delay);
+      } else {
+        run.timer = null;
+        run.completed = run.eventIndex >= definition.events.length;
+      }
+    };
+
+    const initialDelay = definition.eventDelaysMs[0] ?? this.streamDelayMs;
+    run.timer = setTimeout(emitNextScenarioEvent, initialDelay);
   }
 
   protected override emitSessionEvent(sessionId: string, event: SessionStreamEvent): void {
@@ -724,7 +1530,32 @@ export class BackendMockApiClient extends MockApiClient {
     }
     if (run.timer || run.completed) return;
 
-    const streamStartedAt = Date.now();
+    const streamStartedAt = DEFAULT_DEMO_EPOCH_MS;
+    if (this.explicitDemoScenario) {
+      const definition = getDemoScenarioDefinition(this.explicitDemoScenario);
+      const emitScenarioNext = () => {
+        if (!run || run.eventIndex >= definition.events.length) {
+          if (run) {
+            run.timer = null;
+            run.completed = true;
+          }
+          return;
+        }
+        const message = definition.events[run.eventIndex];
+        run.eventIndex += 1;
+        this.deliverStreamMessage(sessionId, message);
+        if (run.eventIndex < definition.events.length && this.eventListeners.has(sessionId)) {
+          const delay = definition.eventDelaysMs[run.eventIndex] ?? this.streamDelayMs;
+          run.timer = setTimeout(emitScenarioNext, delay);
+        } else {
+          run.timer = null;
+          run.completed = run.eventIndex >= definition.events.length;
+        }
+      };
+      if (this.eventListeners.has(sessionId)) emitScenarioNext();
+      return;
+    }
+
     const sessionTitle = title?.trim() || 'Product design review';
     const userSegmentId = `backend-mock-${sessionId}-user`;
     const assistantSegmentId = `backend-mock-${sessionId}-assistant`;
@@ -910,7 +1741,7 @@ export class BackendMockApiClient extends MockApiClient {
       segmentId,
       isFinal: options.isFinal ?? true,
       revision,
-      timestamp: new Date().toISOString(),
+      timestamp: new Date(DEFAULT_DEMO_EPOCH_MS + id * 1000).toISOString(),
       text,
       ...(options.confidence !== undefined ? { confidence: options.confidence } : {}),
     };
@@ -934,7 +1765,7 @@ export class BackendMockApiClient extends MockApiClient {
       stepId,
       stepTitle,
       status,
-      timestamp: new Date().toISOString(),
+      timestamp: new Date(DEFAULT_DEMO_EPOCH_MS + id * 1000).toISOString(),
       detail,
     };
   }
@@ -976,6 +1807,7 @@ function sessionRoute(template: string, sessionId: string): string {
 }
 
 function parseSessionResponse(payload: unknown, status: number): SessionMutationResponse {
+  // MOCK-ONLY ASSUMPTION: confirm with backend (live backend returns BackendSessionResponse; Session branch supports mock fixtures)
   if (isSession(payload)) return payload;
   if (isBackendSessionResponse(payload)) return toLocalSession(payload);
   throw new ApiClientError(
@@ -1070,52 +1902,94 @@ export class HttpApiClient implements ApiClient {
   private readonly baseUrl: string;
   private readonly fetchImpl: typeof fetch;
   private readonly eventSourceFactory: ((url: string) => EventSource) | undefined;
+  private readonly requestTimeoutMs: number | undefined;
   private readonly acknowledgedCursors = new Map<string, { eventId: string; sequence: number }>();
 
   constructor(options: HttpApiClientOptions = {}) {
     this.baseUrl = options.baseUrl?.replace(/\/+$/, '') ?? '';
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
     this.eventSourceFactory = options.eventSourceFactory;
+    this.requestTimeoutMs = options.requestTimeoutMs;
   }
 
-  async createSession(request: SessionCreationRequest): Promise<SessionMutationResponse> {
+  async createSession(
+    request: SessionCreationRequest,
+    options?: ApiRequestOptions,
+  ): Promise<SessionMutationResponse> {
     const body: BackendSessionCreationRequest = { metadata: { title: request.title.trim() } };
-    const payload = await requestJson(this.fetchImpl, this.baseUrl, API_ROUTES.sessions, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
+    const payload = await requestJson(
+      this.fetchImpl,
+      this.baseUrl,
+      API_ROUTES.sessions,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(options?.idempotencyKey ? { 'Idempotency-Key': options.idempotencyKey } : {}),
+        },
+        body: JSON.stringify(body),
+      },
+      this.requestTimeoutMs,
+    );
     return parseSessionResponse(payload.body, payload.status);
   }
 
-  async startSession(request: SessionRetrievalRequest): Promise<SessionMutationResponse> {
+  async startSession(
+    request: SessionRetrievalRequest,
+    options?: ApiRequestOptions,
+  ): Promise<SessionMutationResponse> {
     const payload = await requestJson(
       this.fetchImpl,
       this.baseUrl,
       sessionRoute(API_ROUTES.sessionStart, request.session_id),
-      { method: 'POST' },
+      {
+        method: 'POST',
+        ...(options?.idempotencyKey
+          ? { headers: { 'Idempotency-Key': options.idempotencyKey } }
+          : {}),
+      },
+      this.requestTimeoutMs,
     );
     return parseSessionResponse(payload.body, payload.status);
   }
 
-  async endSession(request: SessionRetrievalRequest): Promise<SessionMutationResponse> {
+  async endSession(
+    request: SessionRetrievalRequest,
+    options?: ApiRequestOptions,
+  ): Promise<SessionMutationResponse> {
     const payload = await requestJson(
       this.fetchImpl,
       this.baseUrl,
       sessionRoute(API_ROUTES.sessionEnd, request.session_id),
-      { method: 'POST' },
+      {
+        method: 'POST',
+        ...(options?.idempotencyKey
+          ? { headers: { 'Idempotency-Key': options.idempotencyKey } }
+          : {}),
+      },
+      this.requestTimeoutMs,
     );
     return parseSessionResponse(payload.body, payload.status);
   }
 
-  async getSession(request: SessionRetrievalRequest): Promise<SessionRetrievalResponse> {
+  async getSession(
+    request: SessionRetrievalRequest,
+    options?: ApiRequestOptions,
+  ): Promise<SessionRetrievalResponse> {
     const path = sessionRoute(API_ROUTES.session, request.session_id);
-    const response = await requestJson(this.fetchImpl, this.baseUrl, path);
+    const response = await requestJson(
+      this.fetchImpl,
+      this.baseUrl,
+      path,
+      options?.idempotencyKey ? { headers: { 'Idempotency-Key': options.idempotencyKey } } : {},
+      this.requestTimeoutMs,
+    );
     return parseSessionRetrievalResponse(response.body, response.status);
   }
 
   async runPipeline(
     request: SessionRetrievalRequest & PipelineRunRequest,
+    options?: ApiRequestOptions,
   ): Promise<PipelineRunResponse> {
     const { session_id: sessionId, ...body } = request;
     const response = await requestJson(
@@ -1124,21 +1998,35 @@ export class HttpApiClient implements ApiClient {
       sessionRoute(API_ROUTES.sessionPipeline, sessionId),
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(options?.idempotencyKey ? { 'Idempotency-Key': options.idempotencyKey } : {}),
+        },
         body: JSON.stringify(body),
       },
+      this.requestTimeoutMs,
     );
     return parsePipelineRunResponse(response.body, response.status);
   }
 
   async submitApprovalDecision(
     request: ApprovalDecisionRequest,
+    options?: ApiRequestOptions,
   ): Promise<ApprovalDecisionResponse> {
-    const response = await requestJson(this.fetchImpl, this.baseUrl, API_ROUTES.approvalDecision, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(request),
-    });
+    const response = await requestJson(
+      this.fetchImpl,
+      this.baseUrl,
+      API_ROUTES.approvalDecision,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(options?.idempotencyKey ? { 'Idempotency-Key': options.idempotencyKey } : {}),
+        },
+        body: JSON.stringify(request),
+      },
+      this.requestTimeoutMs,
+    );
     return parseApprovalDecisionResponse(response.body, response.status);
   }
 
@@ -1373,27 +2261,57 @@ export class HttpApiClient implements ApiClient {
   }
 
   async healthCheck(): Promise<HealthCheckResponse> {
-    const response = await requestJson(this.fetchImpl, this.baseUrl, API_ROUTES.health);
+    const response = await requestJson(
+      this.fetchImpl,
+      this.baseUrl,
+      API_ROUTES.health,
+      {},
+      this.requestTimeoutMs,
+    );
     return parseHealthCheckResponse(response.body, response.status);
   }
 }
 
 type JsonResponse = Readonly<{ body: unknown; status: number }>;
 
+function isTimeoutError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'name' in error &&
+    (error.name === 'AbortError' || error.name === 'TimeoutError')
+  );
+}
+
 async function requestJson(
   fetchImpl: typeof fetch,
   baseUrl: string,
   path: string,
   init: RequestInit = {},
+  timeoutMs?: number,
 ): Promise<JsonResponse> {
+  const controller =
+    timeoutMs !== undefined && timeoutMs > 0 && !init.signal ? new AbortController() : null;
+  const timeoutId = controller !== null ? setTimeout(() => controller.abort(), timeoutMs) : null;
+
   let response: Response;
   try {
     response = await fetchImpl(`${baseUrl}${path}`, {
       method: 'GET',
       ...init,
+      signal: init.signal ?? controller?.signal,
       headers: { Accept: 'application/json', ...init.headers },
     });
   } catch (error) {
+    if (isTimeoutError(error)) {
+      throw new ApiClientError(
+        'timeout',
+        undefined,
+        undefined,
+        'Request timed out. No response was received.',
+        error,
+      );
+    }
     throw new ApiClientError(
       'network',
       undefined,
@@ -1401,6 +2319,8 @@ async function requestJson(
       error instanceof Error ? error.message : 'Network request failed.',
       error,
     );
+  } finally {
+    if (timeoutId !== null) clearTimeout(timeoutId);
   }
 
   let payload: unknown;
@@ -1428,13 +2348,16 @@ export function createHttpApiClient(options: HttpApiClientOptions = {}): ApiClie
 }
 
 export function createApiClient(configuration: ApiClientConfiguration): ApiClient {
-  if (configuration.mode === 'mock') {
-    return new MockApiClient({ scenario: configuration.scenario });
-  }
-  if (configuration.mode === 'backend-mock') {
+  if (configuration.mode === 'demo') {
+    const shouldStreamImmediately =
+      Boolean(configuration.streamEvents) || Boolean(configuration.simulateDisconnectReplay);
     return new BackendMockApiClient({
+      scenario: configuration.scenario,
+      demoScenario: configuration.demoScenario,
       simulateDisconnectReplay: configuration.simulateDisconnectReplay,
+      deferStreamUntilPipeline: configuration.deferStreamUntilPipeline ?? !shouldStreamImmediately,
     });
   }
+  // Guard: Live mode must always construct HttpApiClient and never fall back to mock clients.
   return new HttpApiClient({ baseUrl: configuration.baseUrl });
 }

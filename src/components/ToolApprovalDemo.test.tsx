@@ -44,11 +44,13 @@ describe('ToolApprovalDemo', () => {
 
       const status = screen.getByRole('group', { name: 'Mock approval result' });
       await waitFor(() => expect(status).toHaveTextContent(result));
+      expect(status).toHaveTextContent('Simulated, not real backend enforcement');
       expect(announcement).toHaveTextContent(
         `Local approval preview choice recorded: ${decision}. Simulated, not real backend enforcement.`,
       );
       if (action === 'Simulate reject') {
         expect(status).toHaveTextContent('Rejection simulated, not real backend enforcement.');
+        expect(status).toHaveTextContent(/local rejection does not prove backend safety/i);
         expect(status).toHaveTextContent(/no tool was executed/i);
         expect(fetchSpy).not.toHaveBeenCalled();
       }

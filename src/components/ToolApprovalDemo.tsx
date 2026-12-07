@@ -1,14 +1,16 @@
 import { useRef, useState } from 'react';
 import { CheckCircle2, CircleAlert, CircleX } from 'lucide-react';
+import { ModeBanner } from './ModeBanner';
 
 type ToolDecision = 'pending' | 'approved' | 'rejected' | null;
 
 const decisionCopy: Record<Exclude<ToolDecision, null>, string> = {
-  pending: 'Awaiting your choice in this simulation. Simulated, not real backend enforcement.',
+  pending:
+    'Awaiting your choice in this simulation. Simulated, not real backend enforcement. Local rejection does not prove backend safety.',
   approved:
-    'Approval simulated, not real backend enforcement. No decision was sent; no tool was executed.',
+    'Approval simulated, not real backend enforcement. No decision was sent; no tool was executed. Simulated, not real backend enforcement.',
   rejected:
-    'Rejection simulated, not real backend enforcement. No decision was sent; no tool was executed.',
+    'Rejection simulated, not real backend enforcement. No decision was sent; no tool was executed. Simulated, not real backend enforcement; local rejection does not prove backend safety.',
 };
 
 export function ToolApprovalDemo() {
@@ -35,9 +37,10 @@ export function ToolApprovalDemo() {
           <CircleAlert size={16} />
         </span>
       </div>
+      <ModeBanner mode="demo" compact />
       <p className="panel-description">
         Simulated, not real backend enforcement. This local preview sends no decision and cannot
-        execute a tool.
+        execute a tool. Local rejection does not prove backend safety.
       </p>
       <button
         ref={requestButtonRef}
@@ -70,6 +73,7 @@ export function ToolApprovalDemo() {
           role="group"
           aria-label={decision === 'pending' ? 'Mock approval preview' : 'Mock approval result'}
         >
+          <ModeBanner mode="demo" compact />
           <p>
             <strong>Mock request:</strong> Draft a meeting agenda
           </p>

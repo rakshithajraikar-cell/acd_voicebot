@@ -37,7 +37,19 @@ export type TranscriptEvent =
     }>;
 
 export type WorkflowStepStatus =
-  'pending' | 'running' | 'succeeded' | 'failed' | 'awaiting-approval';
+  | 'pending'
+  | 'running'
+  | 'succeeded'
+  | 'failed'
+  | 'awaiting-approval'
+  | 'listening' // MOCK-ONLY ASSUMPTION: confirm with backend
+  | 'typing' // MOCK-ONLY ASSUMPTION: confirm with backend
+  | 'transcript_received' // MOCK-ONLY ASSUMPTION: confirm with backend
+  | 'processing' // MOCK-ONLY ASSUMPTION: confirm with backend
+  | 'plan_ready' // MOCK-ONLY ASSUMPTION: confirm with backend
+  | 'approval_requested' // MOCK-ONLY ASSUMPTION: confirm with backend
+  | 'completed'
+  | 'rejected'; // MOCK-ONLY ASSUMPTION: confirm with backend
 
 export type WorkflowEvent = Readonly<{
   type: 'workflow';

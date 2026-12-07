@@ -1,28 +1,59 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { CircleAlert, LoaderCircle, ShieldAlert } from 'lucide-react';
-import type { ApiClient } from '../api/client';
-import type { ApprovalDecisionResponse } from '../api/contracts';
+import {
+  ApiClientError,
+  createActionRequestKey,
+  type ApiClient,
+  type ClientMode,
+} from '../api/client';
+import type { ApprovalDecisionResponse, IdempotencyKey } from '../api/contracts';
 import type { PendingApprovalRequest } from '../types';
+import { ModeBanner } from './ModeBanner';
+
+type DecisionFailureKind = 'timeout' | 'network' | 'http';
 
 type DecisionState =
   | Readonly<{ status: 'idle' }>
   | Readonly<{ status: 'submitting'; decision: 'approve' | 'reject' }>
-  | Readonly<{ status: 'success'; response: ApprovalDecisionResponse }>
-  | Readonly<{ status: 'error'; message: string }>;
+  | Readonly<{ status: 'success'; approved: boolean; response: ApprovalDecisionResponse }>
+  | Readonly<{
+      status: 'error';
+      failureKind: DecisionFailureKind;
+      httpStatus?: number;
+      message: string;
+    }>;
 
 type ApprovalDecisionDialogProps = Readonly<{
   request: PendingApprovalRequest | null;
   client: Pick<ApiClient, 'submitApprovalDecision'>;
+  mode?: ClientMode;
+  onDecisionRecorded?: (result: {
+    request: PendingApprovalRequest;
+    approved: boolean;
+    response: ApprovalDecisionResponse;
+  }) => void;
+  onStartNewRequest?: () => void;
 }>;
 
-export function ApprovalDecisionDialog({ request, client }: ApprovalDecisionDialogProps) {
+export function ApprovalDecisionDialog({
+  request,
+  client,
+  mode = 'live',
+  onDecisionRecorded,
+  onStartNewRequest,
+}: ApprovalDecisionDialogProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [decisionState, setDecisionState] = useState<DecisionState>({ status: 'idle' });
   const [announcement, setAnnouncement] = useState('');
   const triggerRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
+  const decisionResultHeadingRef = useRef<HTMLElement>(null);
+  const decisionErrorHeadingRef = useRef<HTMLElement>(null);
+  const previousDecisionStatusRef = useRef<DecisionState['status']>(decisionState.status);
   const attemptedActionKeysRef = useRef(new Set<string>());
+  const decisionIdempotencyKeysRef = useRef(new Map<string, IdempotencyKey>());
+  const isSubmittingRef = useRef(false);
   const wasOpenRef = useRef(false);
   const requestKey = request ? `${request.sessionId}\u0000${request.actionId}` : undefined;
   const activeRequestKeyRef = useRef(requestKey);
@@ -55,6 +86,16 @@ export function ApprovalDecisionDialog({ request, client }: ApprovalDecisionDial
     wasOpenRef.current = true;
     titleRef.current?.focus();
   }, [isOpen]);
+
+  useEffect(() => {
+    const previous = previousDecisionStatusRef.current;
+    previousDecisionStatusRef.current = decisionState.status;
+    if (decisionState.status === 'success' && previous !== 'success') {
+      decisionResultHeadingRef.current?.focus();
+    } else if (decisionState.status === 'error' && previous !== 'error') {
+      decisionErrorHeadingRef.current?.focus();
+    }
+  }, [decisionState.status]);
 
   function openDialog() {
     if (!request) return;
@@ -99,39 +140,71 @@ export function ApprovalDecisionDialog({ request, client }: ApprovalDecisionDial
     }
   }
 
+  function handleDecisionKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
+    if (event.repeat && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault();
+    }
+  }
+
   async function submitDecision(approved: boolean) {
     if (
       !request ||
       !requestKey ||
       !client.submitApprovalDecision ||
+      isSubmittingRef.current ||
       attemptedActionKeysRef.current.has(requestKey)
     ) {
       return;
     }
 
+    isSubmittingRef.current = true;
     attemptedActionKeysRef.current.add(requestKey);
+    const idempotencyKey =
+      decisionIdempotencyKeysRef.current.get(requestKey) ?? createActionRequestKey('approval');
+    decisionIdempotencyKeysRef.current.set(requestKey, idempotencyKey);
     const decision = approved ? 'approve' : 'reject';
     setDecisionState({ status: 'submitting', decision });
     setAnnouncement(`Sending ${decision} decision to the backend.`);
 
     try {
-      const response = await client.submitApprovalDecision({
-        session_id: request.sessionId,
-        action_id: request.actionId,
-        approved,
-      });
+      const response = await client.submitApprovalDecision(
+        {
+          session_id: request.sessionId,
+          action_id: request.actionId,
+          approved,
+        },
+        { idempotencyKey },
+      );
       if (activeRequestKeyRef.current !== requestKey) return;
       if (response.action_id !== request.actionId) {
         throw new Error('The backend response did not match this approval request.');
       }
-      setDecisionState({ status: 'success', response });
+      setDecisionState({ status: 'success', approved, response });
+      // Guard: submitDecision only records the decision; callers must never invoke
+      // action execution when approved === false or when the backend marks it rejected.
+      onDecisionRecorded?.({ request, approved, response });
     } catch (error) {
       if (activeRequestKeyRef.current !== requestKey) return;
+      let failureKind: DecisionFailureKind = 'http';
+      let httpStatus: number | undefined;
+      if (error instanceof ApiClientError) {
+        if (error.kind === 'timeout' || error.status === 408 || error.status === 504) {
+          failureKind = 'timeout';
+          httpStatus = error.status;
+        } else if (error.kind === 'network') {
+          failureKind = 'network';
+        } else {
+          failureKind = 'http';
+          httpStatus = error.status;
+        }
+      }
       const message =
         error instanceof Error && error.message.trim()
           ? error.message
           : 'The approval decision request failed.';
-      setDecisionState({ status: 'error', message });
+      setDecisionState({ status: 'error', failureKind, httpStatus, message });
+    } finally {
+      isSubmittingRef.current = false;
     }
   }
 
@@ -140,9 +213,10 @@ export function ApprovalDecisionDialog({ request, client }: ApprovalDecisionDial
       <section className="panel tool-approval-panel" aria-labelledby="approval-heading">
         <div className="panel-heading">
           <div>
-            <p className="eyebrow">BACKEND DECISION</p>
+            <p className="eyebrow">{mode === 'demo' ? 'DEMO PREVIEW' : 'BACKEND DECISION'}</p>
             <h2 id="approval-heading">Tool approval</h2>
           </div>
+          <ModeBanner mode={mode} compact />
         </div>
         <p className="panel-description">
           No pending approval request has been received from the active session.
@@ -153,20 +227,101 @@ export function ApprovalDecisionDialog({ request, client }: ApprovalDecisionDial
 
   const alreadyAttempted = requestKey ? attemptedActionKeysRef.current.has(requestKey) : false;
   const canSubmit = typeof client.submitApprovalDecision === 'function' && !alreadyAttempted;
+  const isRejectedOutcome =
+    decisionState.status === 'success' &&
+    (!decisionState.approved || decisionState.response.status.includes('reject'));
+  const stageBadgeLabel =
+    decisionState.status === 'success'
+      ? isRejectedOutcome
+        ? 'Rejected'
+        : 'Decision recorded'
+      : decisionState.status === 'error'
+        ? 'Failed'
+        : 'Awaiting approval';
+
+  function handleStartNewRequestClick() {
+    setIsOpen(false);
+    setDecisionState({ status: 'idle' });
+    setAnnouncement('Starting a new request.');
+    onStartNewRequest?.();
+  }
+
+  function renderDecisionResult(verificationDisclaimer: string) {
+    if (decisionState.status !== 'success') return null;
+    return (
+      <div className="approval-backend-result" role="status" aria-live="polite">
+        <ModeBanner mode={mode} compact />
+        <strong ref={decisionResultHeadingRef} className="approval-result-heading" tabIndex={-1}>
+          {isRejectedOutcome
+            ? `Rejected. No action was taken. · ${decisionState.response.status}`
+            : `Decision recorded · ${decisionState.response.status}`}
+        </strong>
+        <span>{decisionState.response.message}</span>
+        <span>Approval only records your decision; execution is tracked as a separate step.</span>
+        <span>{verificationDisclaimer}</span>
+        {isRejectedOutcome && (
+          <button
+            className="button button-outline"
+            type="button"
+            aria-label="Start a new request"
+            onClick={handleStartNewRequestClick}
+          >
+            Start a new request
+          </button>
+        )}
+      </div>
+    );
+  }
 
   return (
     <section className="panel tool-approval-panel" aria-labelledby="approval-heading">
       <div className="panel-heading">
         <div>
-          <p className="eyebrow">BACKEND DECISION REQUEST</p>
+          <p className="eyebrow">Approval requested</p>
           <h2 id="approval-heading">Tool approval</h2>
         </div>
         <ShieldAlert className="approval-preview-warning" size={17} aria-hidden="true" />
+      </div>
+      <ModeBanner mode={mode} compact />
+      <p className="approval-stage-badge">
+        <ShieldAlert size={14} aria-hidden="true" />
+        <span>{stageBadgeLabel}</span>
+      </p>
+      <div className="approval-dialog-details">
+        <p>
+          <strong>Operation summary:</strong> {request.toolName}
+          {request.message ? ` — ${request.message}` : ''}
+        </p>
+        <p>
+          <strong>Risk level:</strong> {request.riskLevel}
+        </p>
       </div>
       <p className="panel-description">
         A pending approval event was received. The backend decision route is not verified to resolve
         workflow state or control execution; a response is not proof of either.
       </p>
+      {!isOpen && decisionState.status === 'idle' && !alreadyAttempted && (
+        <div className="approval-dialog-actions">
+          <button
+            className="button button-outline"
+            type="button"
+            onKeyDown={handleDecisionKeyDown}
+            onClick={() => void submitDecision(false)}
+            disabled={!canSubmit || decisionState.status !== 'idle'}
+          >
+            Reject action
+          </button>
+          <button
+            className="button button-primary"
+            type="button"
+            onKeyDown={handleDecisionKeyDown}
+            onClick={() => void submitDecision(true)}
+            disabled={!canSubmit || decisionState.status !== 'idle'}
+          >
+            Approve action
+          </button>
+        </div>
+      )}
       <button
         ref={triggerRef}
         className="button button-outline"
@@ -182,16 +337,26 @@ export function ApprovalDecisionDialog({ request, client }: ApprovalDecisionDial
         {announcement}
       </div>
 
-      {!isOpen && decisionState.status === 'success' && (
-        <div className="approval-backend-result" role="status" aria-live="polite">
-          <strong>Backend response · {decisionState.response.status}</strong>
-          <span>{decisionState.response.message}</span>
-          <span>This response does not confirm workflow completion or executor safety.</span>
-        </div>
-      )}
+      {!isOpen &&
+        renderDecisionResult(
+          'This response does not confirm workflow completion or executor safety.',
+        )}
       {!isOpen && decisionState.status === 'error' && (
-        <div className="approval-backend-error" role="alert">
-          <strong>Backend decision request failed</strong>
+        <div
+          className="approval-backend-error"
+          data-failure-kind={decisionState.failureKind}
+          role="alert"
+          aria-live="assertive"
+        >
+          <strong ref={decisionErrorHeadingRef} className="approval-result-heading" tabIndex={-1}>
+            {decisionState.failureKind === 'timeout'
+              ? 'Decision request timed out'
+              : decisionState.failureKind === 'network'
+                ? 'Network error sending decision'
+                : decisionState.httpStatus !== undefined
+                  ? `Backend decision request failed (HTTP ${decisionState.httpStatus})`
+                  : 'Backend decision request failed'}
+          </strong>
           <span>{decisionState.message}</span>
           <span>
             Backend state may be unknown. This interface will not resubmit because duplicate
@@ -215,6 +380,11 @@ export function ApprovalDecisionDialog({ request, client }: ApprovalDecisionDial
             <h3 ref={titleRef} id="approval-dialog-title" tabIndex={-1}>
               Review tool approval
             </h3>
+            <ModeBanner mode={mode} compact />
+            <p className="approval-stage-badge">
+              <ShieldAlert size={14} aria-hidden="true" />
+              <span>{stageBadgeLabel}</span>
+            </p>
             <div id="approval-dialog-description" className="approval-dialog-details">
               <p>
                 <strong>Action:</strong> {request.toolName}
@@ -223,7 +393,7 @@ export function ApprovalDecisionDialog({ request, client }: ApprovalDecisionDial
                 <strong>Risk level:</strong> {request.riskLevel}
               </p>
               <p>
-                <strong>Backend explanation:</strong>{' '}
+                <strong>Operation summary:</strong>{' '}
                 {request.message || 'No explanation was provided.'}
               </p>
             </div>
@@ -234,16 +404,27 @@ export function ApprovalDecisionDialog({ request, client }: ApprovalDecisionDial
               that execution was prevented.
             </p>
 
-            {decisionState.status === 'success' && (
-              <div className="approval-backend-result" role="status" aria-live="polite">
-                <strong>Backend response · {decisionState.response.status}</strong>
-                <span>{decisionState.response.message}</span>
-                <span>Execution and final workflow state remain unverified.</span>
-              </div>
-            )}
+            {renderDecisionResult('Execution and final workflow state remain unverified.')}
             {decisionState.status === 'error' && (
-              <div className="approval-backend-error" role="alert">
-                <strong>Decision request failed</strong>
+              <div
+                className="approval-backend-error"
+                data-failure-kind={decisionState.failureKind}
+                role="alert"
+                aria-live="assertive"
+              >
+                <strong
+                  ref={decisionErrorHeadingRef}
+                  className="approval-result-heading"
+                  tabIndex={-1}
+                >
+                  {decisionState.failureKind === 'timeout'
+                    ? 'Decision request timed out'
+                    : decisionState.failureKind === 'network'
+                      ? 'Network error sending decision'
+                      : decisionState.httpStatus !== undefined
+                        ? `Decision request failed (HTTP ${decisionState.httpStatus})`
+                        : 'Decision request failed'}
+                </strong>
                 <span>{decisionState.message}</span>
                 <span>
                   Backend state may be unknown. Duplicate decision handling is unverified, so no
@@ -270,16 +451,18 @@ export function ApprovalDecisionDialog({ request, client }: ApprovalDecisionDial
                     <button
                       className="button button-outline"
                       type="button"
+                      onKeyDown={handleDecisionKeyDown}
                       onClick={() => void submitDecision(false)}
-                      disabled={!canSubmit}
+                      disabled={!canSubmit || decisionState.status !== 'idle'}
                     >
                       Reject action
                     </button>
                     <button
                       className="button button-primary"
                       type="button"
+                      onKeyDown={handleDecisionKeyDown}
                       onClick={() => void submitDecision(true)}
-                      disabled={!canSubmit}
+                      disabled={!canSubmit || decisionState.status !== 'idle'}
                     >
                       Approve action
                     </button>

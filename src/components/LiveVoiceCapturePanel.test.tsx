@@ -186,7 +186,7 @@ describe('LiveVoiceCapturePanel - real browser audio & permission path', () => {
     await user.click(screen.getByRole('button', { name: /Start recording/ }));
 
     expect(browserAudio.getUserMedia).toHaveBeenCalledOnce();
-    expect(screen.getByRole('status')).toHaveTextContent('Recording · 0s / 20s');
+    expect(screen.getByRole('status')).toHaveTextContent('Listening… Recording · 0s / 20s');
     expect(runPipeline).not.toHaveBeenCalled();
 
     // Emit live audio samples
@@ -197,6 +197,7 @@ describe('LiveVoiceCapturePanel - real browser audio & permission path', () => {
 
     // Microphone hardware tracks released immediately upon stopping
     expect(browserAudio.track.stop).toHaveBeenCalledOnce();
+    expect(screen.getByRole('status')).not.toHaveTextContent('Listening…');
 
     expect(
       await screen.findByText(
@@ -209,10 +210,13 @@ describe('LiveVoiceCapturePanel - real browser audio & permission path', () => {
     await user.click(screen.getByRole('button', { name: 'Upload audio for transcription' }));
 
     await waitFor(() =>
-      expect(runPipeline).toHaveBeenCalledWith({
-        session_id: 'session-001',
-        audio_base64: expect.any(String),
-      }),
+      expect(runPipeline).toHaveBeenCalledWith(
+        {
+          session_id: 'session-001',
+          audio_base64: expect.any(String),
+        },
+        expect.objectContaining({ idempotencyKey: expect.any(String) }),
+      ),
     );
 
     // Transcription success displayed

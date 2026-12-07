@@ -295,4 +295,41 @@ describe('SessionControls', () => {
     expect(resumeButton).toBeDisabled();
     expect(pauseButton).toHaveFocus();
   });
+
+  it('shows "Request timed out", disables Retry while retrying, and displays "Retrying…" status text', () => {
+    const { rerender } = render(
+      <SessionControls
+        {...callbacks}
+        session={null}
+        requestState="error"
+        failedAction="create"
+        error={{ code: 'timeout-error', message: 'Backend timed out.' }}
+        isRetrying={false}
+      />,
+    );
+
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveAttribute('data-failure-kind', 'timeout');
+    expect(alert).toHaveTextContent('Request timed out');
+    const retryButton = screen.getByRole('button', { name: 'Retry session request' });
+    expect(retryButton).toBeEnabled();
+    expect(screen.queryByText('Retrying…')).not.toBeInTheDocument();
+
+    rerender(
+      <SessionControls
+        {...callbacks}
+        session={null}
+        requestState="loading"
+        loadingAction="create"
+        failedAction="create"
+        error={{ code: 'timeout-error', message: 'Backend timed out.' }}
+        isRetrying
+      />,
+    );
+
+    const activeRetryButton = screen.getByRole('button', { name: 'Retry session request' });
+    expect(activeRetryButton).toBeDisabled();
+    expect(activeRetryButton).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByText('Retrying…')).toHaveAttribute('role', 'status');
+  });
 });

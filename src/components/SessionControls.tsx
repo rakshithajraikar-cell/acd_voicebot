@@ -26,6 +26,7 @@ type SessionControlsProps = {
   loadingAction: SessionLoadingAction;
   failedAction: SessionLoadingAction;
   error: SessionServiceError | null;
+  isRetrying?: boolean;
   captureError: string | null;
   captureActionPending: CaptureActionPending;
   networkStatus: NetworkStatus;
@@ -51,6 +52,7 @@ export function SessionControls({
   loadingAction,
   failedAction,
   error,
+  isRetrying = false,
   captureError,
   captureActionPending,
   networkStatus,
@@ -246,6 +248,15 @@ export function SessionControls({
         <div
           ref={sessionErrorRef}
           className="session-error"
+          data-failure-kind={
+            error.code === 'network-error'
+              ? 'network'
+              : error.code === 'timeout-error'
+                ? 'timeout'
+                : error.code === 'http-error'
+                  ? 'http'
+                  : undefined
+          }
           role="alert"
           aria-live="assertive"
           tabIndex={-1}
@@ -258,20 +269,44 @@ export function SessionControls({
                 : failedAction === 'end'
                   ? 'Couldn’t end session.'
                   : 'Session request failed.'}{' '}
+            {error.code === 'timeout-error'
+              ? 'Request timed out. '
+              : error.code === 'network-error'
+                ? 'Network error. '
+                : error.code === 'http-error' && error.httpStatus !== undefined
+                  ? `HTTP ${error.httpStatus} error. `
+                  : ''}
             {error.message}
           </p>
           {failedAction && (
-            <button
-              ref={retryButtonRef}
-              className="button button-primary"
-              type="button"
-              aria-label="Retry session request"
-              onClick={onRetry}
-              disabled={isLoading || isOffline}
-            >
-              <RefreshCw size={14} aria-hidden="true" />
-              Retry
-            </button>
+            <div className="session-error-actions">
+              <button
+                ref={retryButtonRef}
+                className="button button-primary"
+                type="button"
+                aria-label="Retry session request"
+                aria-busy={isLoading || isRetrying}
+                onKeyDown={(event) => {
+                  if (event.repeat && (event.key === 'Enter' || event.key === ' ')) {
+                    event.preventDefault();
+                  }
+                }}
+                onClick={onRetry}
+                disabled={isLoading || isRetrying || isOffline}
+              >
+                {isRetrying ? (
+                  <LoaderCircle className="loading-spinner" size={14} aria-hidden="true" />
+                ) : (
+                  <RefreshCw size={14} aria-hidden="true" />
+                )}
+                Retry
+              </button>
+              {isRetrying && (
+                <span className="session-retry-status" role="status" aria-live="polite">
+                  Retrying…
+                </span>
+              )}
+            </div>
           )}
         </div>
       )}

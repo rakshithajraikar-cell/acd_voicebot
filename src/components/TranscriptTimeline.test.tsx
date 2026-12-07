@@ -145,7 +145,9 @@ describe('TranscriptTimeline', () => {
     expect(interimRow).toHaveAttribute('data-segment-id', 'live-user-segment');
     expect(interimRow).toHaveAttribute('data-final', 'false');
     expect(interimRow).toHaveClass('transcript-item-interim');
+    expect(interimRow).not.toHaveClass('transcript-item-final');
     expect(within(interimRow).getByText('Listening · interim')).toBeInTheDocument();
+    expect(within(interimRow).queryByText('Transcript received')).not.toBeInTheDocument();
     expect(within(interimRow).getByText('You')).toBeInTheDocument();
     expect(within(interimRow).getByRole('time')).toHaveAttribute('dateTime', interim.timestamp);
     expect(within(interimRow).getByRole('time')).not.toHaveTextContent(interim.timestamp);
@@ -197,7 +199,9 @@ describe('TranscriptTimeline', () => {
     expect(finalRows[0]).toHaveAttribute('data-final', 'true');
     expect(finalRows[0]).toHaveAttribute('data-revision', '4');
     expect(finalRows[0]).not.toHaveClass('transcript-item-interim');
+    expect(finalRows[0]).toHaveClass('transcript-item-final');
     expect(finalRows[0]).toHaveTextContent('Schedule the design review tomorrow.');
+    expect(within(finalRows[0]).getByText('Transcript received')).toBeInTheDocument();
     expect(within(finalRows[0]).getByText('Revised')).toBeInTheDocument();
     expect(within(finalRows[0]).getByText('Revised').querySelector('svg')).toHaveAttribute(
       'aria-hidden',
@@ -357,5 +361,69 @@ describe('TranscriptTimeline', () => {
       .getAllByRole('listitem')
       .filter((item) => !item.textContent?.includes('Confidence:'))
       .forEach((item) => expect(within(item).queryByText(/confidence/i)).not.toBeInTheDocument());
+  });
+
+  it('deduplicates repeated segment IDs while keeping interim and final transcripts distinct and chronological', () => {
+    const rawEvents: TranscriptEvent[] = [
+      {
+        type: 'user',
+        id: 'seg-2-final',
+        segmentId: 'seg-2',
+        isFinal: true,
+        revision: 2,
+        timestamp: '2026-10-30T10:42:10.000Z',
+        speaker: 'You',
+        text: 'Second utterance finalized.',
+      },
+      {
+        type: 'user',
+        id: 'seg-2-stale-interim',
+        segmentId: 'seg-2',
+        isFinal: false,
+        revision: 1,
+        timestamp: '2026-10-30T10:42:08.000Z',
+        speaker: 'You',
+        text: 'Second utterance',
+      },
+      {
+        type: 'user',
+        id: 'seg-1-interim',
+        segmentId: 'seg-1',
+        isFinal: false,
+        revision: 1,
+        timestamp: '2026-10-30T10:42:01.000Z',
+        speaker: 'You',
+        text: 'First utterance interim',
+      },
+      {
+        type: 'user',
+        id: 'seg-3-interim',
+        segmentId: 'seg-3',
+        isFinal: false,
+        revision: 1,
+        timestamp: '2026-10-30T10:42:15.000Z',
+        speaker: 'You',
+        text: 'Third utterance interim',
+      },
+    ];
+
+    render(<TranscriptTimeline events={rawEvents} />);
+    const items = within(
+      screen.getByRole('region', { name: 'Conversation transcript' }),
+    ).getAllByRole('listitem');
+    expect(items).toHaveLength(3);
+
+    expect(items[0]).toHaveAttribute('data-segment-id', 'seg-1');
+    expect(items[0]).toHaveClass('transcript-item-interim');
+    expect(within(items[0]).getByText('Listening · interim')).toBeInTheDocument();
+
+    expect(items[1]).toHaveAttribute('data-segment-id', 'seg-2');
+    expect(items[1]).toHaveClass('transcript-item-final');
+    expect(items[1]).toHaveTextContent('Second utterance finalized.');
+    expect(within(items[1]).getByText('Transcript received')).toBeInTheDocument();
+    expect(within(items[1]).queryByText('Listening · interim')).not.toBeInTheDocument();
+
+    expect(items[2]).toHaveAttribute('data-segment-id', 'seg-3');
+    expect(items[2]).toHaveClass('transcript-item-interim');
   });
 });

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { AudioLines, Bot, Gauge, PencilLine, UserRound } from 'lucide-react';
+import { AudioLines, Bot, CheckCircle2, Gauge, PencilLine, UserRound } from 'lucide-react';
+import { upsertTranscriptEvent } from '../stores/transcriptStore';
 import type { TranscriptEvent } from '../types';
 
 type TranscriptTimelineProps = {
@@ -30,6 +31,15 @@ function RevisedLabel() {
     <span className="transcript-revised-label">
       <PencilLine size={10} aria-hidden="true" />
       Revised
+    </span>
+  );
+}
+
+function FinalTranscriptLabel() {
+  return (
+    <span className="transcript-final-label">
+      <CheckCircle2 size={10} aria-hidden="true" />
+      Transcript received
     </span>
   );
 }
@@ -145,7 +155,8 @@ export function TranscriptTimeline({ events }: TranscriptTimelineProps) {
     );
   }
 
-  const sortedEvents = [...events].sort(compareEvents);
+  const deduplicatedEvents = events.reduce<TranscriptEvent[]>(upsertTranscriptEvent, []);
+  const sortedEvents = [...deduplicatedEvents].sort(compareEvents);
 
   return (
     <>
@@ -168,7 +179,9 @@ export function TranscriptTimeline({ events }: TranscriptTimelineProps) {
         <ol className="transcript-list">
           {sortedEvents.map((event) => (
             <li
-              className={`transcript-item transcript-${event.type}${event.isFinal ? '' : ' transcript-item-interim'}`}
+              className={`transcript-item transcript-${event.type} ${
+                event.isFinal ? 'transcript-item-final' : 'transcript-item-interim'
+              }`}
               key={event.segmentId}
               data-segment-id={event.segmentId}
               data-final={event.isFinal}
@@ -203,8 +216,10 @@ export function TranscriptTimeline({ events }: TranscriptTimelineProps) {
                       {event.confidence !== undefined && (
                         <ConfidenceLabel confidence={event.confidence} />
                       )}
-                      {!event.isFinal && (
+                      {!event.isFinal ? (
                         <span className="transcript-interim-label">Listening · interim</span>
+                      ) : (
+                        event.type === 'user' && <FinalTranscriptLabel />
                       )}
                     </div>
                     <p>{event.text}</p>

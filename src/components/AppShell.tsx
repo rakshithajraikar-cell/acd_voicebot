@@ -9,7 +9,8 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type { NetworkStatus } from '../services/sessionService';
-import type { ApiClientConfiguration } from '../api/client';
+import type { ClientMode } from '../api/client';
+import { DEMO_BANNER_TEXT, LIVE_INDICATOR_TEXT } from './ModeBanner';
 
 type AppShellProps = {
   children: ReactNode;
@@ -17,7 +18,7 @@ type AppShellProps = {
   isSessionLoading: boolean;
   isCreatingSession: boolean;
   networkStatus: NetworkStatus;
-  mode: ApiClientConfiguration['mode'];
+  mode: ClientMode;
 };
 
 export function AppShell({
@@ -30,22 +31,17 @@ export function AppShell({
 }: AppShellProps) {
   const isLiveOffline = mode === 'live' && networkStatus === 'offline';
   const modePresentation = {
-    mock: {
-      label: 'FIXTURE PREVIEW',
-      description:
-        'Offline-ready sample conversation — no backend connection. Simulated, not real backend enforcement.',
-    },
-    'backend-mock': {
-      label: 'BACKEND MOCK',
-      description:
-        'Simulated session, transcript, and workflow stream — no server connection. Simulated, not real backend enforcement.',
+    demo: {
+      label: 'DEMO MODE',
+      description: `: simulated data, not real backend enforcement — Local simulated workspace — runs with no backend URL and no API keys. Simulated, not real backend enforcement.`,
     },
     live: {
-      label: 'LIVE BACKEND',
+      label: LIVE_INDICATOR_TEXT,
       description:
-        'Live session and event-stream transport only; approval and tool execution are not connected.',
+        'Live session and event-stream transport only; approval and tool execution are not connected. Errors never fall back to mock.',
     },
   }[mode];
+  void DEMO_BANNER_TEXT;
   const previousNetworkStatus = useRef(networkStatus);
   const [networkAnnouncement, setNetworkAnnouncement] = useState('');
 
@@ -155,6 +151,11 @@ export function AppShell({
               {networkAnnouncement}
             </div>
             <div className="mock-mode-status" role="status" aria-label="Application mode">
+              {mode === 'live' ? (
+                <Sparkles size={13} aria-hidden="true" />
+              ) : (
+                <CircleAlert size={13} aria-hidden="true" />
+              )}
               <span className="mock-mode-indicator" aria-hidden="true" />
               <strong>{modePresentation.label}</strong>
               <span>{modePresentation.description}</span>

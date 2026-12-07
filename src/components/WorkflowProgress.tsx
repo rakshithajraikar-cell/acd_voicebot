@@ -1,26 +1,106 @@
-import { CheckCircle2, Circle, CircleAlert, Clock3, LoaderCircle } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { CheckCircle2, Circle, CircleAlert, CircleX, Clock3, LoaderCircle } from 'lucide-react';
+import type { ClientMode } from '../api/client';
 import type { WorkflowStep, WorkflowStepStatus } from '../types';
+import { ModeBanner } from './ModeBanner';
 
 type WorkflowProgressProps = Readonly<{
   steps: readonly WorkflowStep[];
   sessionActive: boolean;
+  isSimulated?: boolean;
+  mode?: ClientMode;
 }>;
 
-const statusLabels: Record<WorkflowStepStatus, string> = {
-  pending: 'Pending',
-  running: 'Running',
-  succeeded: 'Succeeded',
-  failed: 'Failed',
-  'awaiting-approval': 'Awaiting approval',
+type StageVisualKind =
+  'pending' | 'in-progress' | 'ready' | 'approval' | 'success' | 'rejected' | 'failed';
+
+type StageMeta = Readonly<{
+  label: string;
+  description: string;
+  kind: StageVisualKind;
+}>;
+
+const stageMetadata: Record<WorkflowStepStatus, StageMeta> = {
+  pending: {
+    label: 'Pending',
+    description: 'Waiting to start this step.',
+    kind: 'pending',
+  },
+  listening: {
+    label: 'Listening',
+    description: 'Listening for your voice input…',
+    kind: 'in-progress',
+  },
+  typing: {
+    label: 'Typing',
+    description: 'Preparing your typed request…',
+    kind: 'in-progress',
+  },
+  transcript_received: {
+    label: 'Transcript received',
+    description: 'Captured your request text.',
+    kind: 'ready',
+  },
+  processing: {
+    label: 'Processing',
+    description: 'Processing your request…',
+    kind: 'in-progress',
+  },
+  running: {
+    label: 'Running',
+    description: 'Processing your request…',
+    kind: 'in-progress',
+  },
+  plan_ready: {
+    label: 'Plan ready',
+    description: 'Prepared the workflow plan for review.',
+    kind: 'ready',
+  },
+  approval_requested: {
+    label: 'Approval requested',
+    description: 'Waiting for your decision before continuing.',
+    kind: 'approval',
+  },
+  'awaiting-approval': {
+    label: 'Awaiting approval',
+    description: 'Waiting for your decision before continuing.',
+    kind: 'approval',
+  },
+  completed: {
+    label: 'Completed',
+    description: 'Completed this workflow stage.',
+    kind: 'success',
+  },
+  succeeded: {
+    label: 'Succeeded',
+    description: 'Completed this workflow step.',
+    kind: 'success',
+  },
+  rejected: {
+    label: 'Rejected',
+    description: 'Stopped at your request; no action was executed.',
+    kind: 'rejected',
+  },
+  failed: {
+    label: 'Failed',
+    description: 'This step failed and did not complete.',
+    kind: 'failed',
+  },
 };
 
-function WorkflowStatusIcon({ status }: { status: WorkflowStepStatus }) {
-  if (status === 'running') {
+function WorkflowStatusIcon({ kind }: { kind: StageVisualKind }) {
+  if (kind === 'in-progress') {
     return <LoaderCircle className="loading-spinner" size={15} aria-hidden="true" />;
   }
-  if (status === 'succeeded') return <CheckCircle2 size={15} aria-hidden="true" />;
-  if (status === 'failed') return <CircleAlert size={15} aria-hidden="true" />;
-  if (status === 'awaiting-approval') return <CircleAlert size={15} aria-hidden="true" />;
+  if (kind === 'success' || kind === 'ready') {
+    return <CheckCircle2 size={15} aria-hidden="true" />;
+  }
+  if (kind === 'rejected') {
+    return <CircleX size={15} aria-hidden="true" />;
+  }
+  if (kind === 'failed' || kind === 'approval') {
+    return <CircleAlert size={15} aria-hidden="true" />;
+  }
   return <Circle size={15} aria-hidden="true" />;
 }
 
@@ -31,53 +111,169 @@ function formatTimestamp(timestamp: string): string {
   }).format(new Date(timestamp));
 }
 
-export function WorkflowProgress({ steps, sessionActive }: WorkflowProgressProps) {
+function getStageMeta(step: WorkflowStep): StageMeta {
+  const baseMeta = stageMetadata[step.status];
+  const isExecutionStep =
+    step.stepId === 'tool-execution' || step.stepId.startsWith('tool-execution-');
+  if (!isExecutionStep) return baseMeta;
+
+  if (step.status === 'running' || step.status === 'processing') {
+    return {
+      label: 'Executing',
+      description: 'Executing the approved action…',
+      kind: 'in-progress',
+    };
+  }
+  if (step.status === 'succeeded' || step.status === 'completed') {
+    return {
+      label: 'Action completed',
+      description: 'The approved action completed.',
+      kind: 'success',
+    };
+  }
+  if (step.status === 'failed') {
+    return {
+      label: 'Failed',
+      description: 'The action execution failed.',
+      kind: 'failed',
+    };
+  }
+  return baseMeta;
+}
+
+export function WorkflowProgress({
+  steps,
+  sessionActive,
+  isSimulated = false,
+  mode,
+}: WorkflowProgressProps) {
+  const effectiveMode: ClientMode = mode ?? (isSimulated ? 'demo' : 'live');
+  const previousStepsRef = useRef<readonly WorkflowStep[]>([]);
+  const [statusAnnouncement, setStatusAnnouncement] = useState('');
+  const [errorAnnouncement, setErrorAnnouncement] = useState('');
+
+  useEffect(() => {
+    if (steps.length === 0) {
+      previousStepsRef.current = [];
+      setStatusAnnouncement('');
+      setErrorAnnouncement('');
+      return;
+    }
+
+    const prevByKey = new Map(
+      previousStepsRef.current.map((s) => [`${s.workflowId}\u0000${s.stepId}`, s]),
+    );
+    const changed = steps.filter((step) => {
+      const prev = prevByKey.get(`${step.workflowId}\u0000${step.stepId}`);
+      return !prev || prev.status !== step.status || prev.detail !== step.detail;
+    });
+    previousStepsRef.current = steps;
+
+    if (changed.length === 0) return;
+    const latest = changed[changed.length - 1];
+    const meta = getStageMeta(latest);
+    const statusText = meta.kind === 'in-progress' ? `${meta.label}…` : meta.label;
+    const message = `${latest.stepTitle}: ${statusText}`;
+
+    if (latest.status === 'failed' || latest.status === 'rejected') {
+      setErrorAnnouncement(message);
+    } else {
+      setErrorAnnouncement('');
+      setStatusAnnouncement(message);
+    }
+  }, [steps]);
+
   return (
     <section className="panel workflow-panel" aria-labelledby="workflow-heading">
       <div className="panel-heading">
         <div>
-          <p className="eyebrow">LIVE WORKFLOW</p>
+          <p className="eyebrow">{effectiveMode === 'demo' ? 'DEMO WORKFLOW' : 'LIVE WORKFLOW'}</p>
           <h2 id="workflow-heading">Progress</h2>
         </div>
+        <ModeBanner mode={effectiveMode} compact />
       </div>
+      {isSimulated && (
+        <p className="panel-description">
+          Simulated, not real backend enforcement. Local workflow and rejection previews do not
+          prove backend safety.
+        </p>
+      )}
+      {errorAnnouncement && (
+        <div
+          className="visually-hidden"
+          role="alert"
+          aria-live="assertive"
+          aria-atomic="true"
+          aria-label="Workflow failure announcements"
+        >
+          {errorAnnouncement}
+        </div>
+      )}
       {steps.length > 0 ? (
-        <ol className="workflow-step-list" aria-label="Workflow steps">
-          {steps.map((step, index) => (
-            <li
-              className={`workflow-step workflow-step-${step.status}`}
-              data-step-id={step.stepId}
-              data-workflow-id={step.workflowId}
-              key={JSON.stringify([step.workflowId, step.stepId])}
-            >
-              <span className="workflow-step-number" aria-hidden="true">
-                {index + 1}
-              </span>
-              <span className="workflow-step-copy">
-                <strong>{step.stepTitle}</strong>
-                <span>{step.detail ?? statusLabels[step.status]}</span>
-                <span className="workflow-step-time">
-                  <Clock3 size={11} aria-hidden="true" />
-                  <time dateTime={step.updatedAt}>Updated {formatTimestamp(step.updatedAt)}</time>
-                </span>
-                {step.startedAt && (
-                  <span className="workflow-step-time">
-                    Started <time dateTime={step.startedAt}>{formatTimestamp(step.startedAt)}</time>
+        <>
+          <div
+            className="visually-hidden"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+            aria-label="Workflow status announcements"
+          >
+            {statusAnnouncement}
+          </div>
+          <p className="workflow-plan-ready">
+            <CheckCircle2 size={14} aria-hidden="true" />
+            <span>
+              Plan ready · {steps.length} {steps.length === 1 ? 'step' : 'steps'}
+            </span>
+          </p>
+          <ol className="workflow-step-list" aria-label="Workflow steps">
+            {steps.map((step, index) => {
+              const meta = getStageMeta(step);
+              const isInProgress = meta.kind === 'in-progress';
+              const description = step.detail?.trim() || meta.description;
+              const statusText = isInProgress ? `${meta.label}…` : meta.label;
+
+              return (
+                <li
+                  className={`workflow-step workflow-step-${step.status}`}
+                  data-step-id={step.stepId}
+                  data-workflow-id={step.workflowId}
+                  key={JSON.stringify([step.workflowId, step.stepId])}
+                >
+                  <span className="workflow-step-number" aria-hidden="true">
+                    {index + 1}
                   </span>
-                )}
-                {step.finishedAt && (
-                  <span className="workflow-step-time">
-                    Finished{' '}
-                    <time dateTime={step.finishedAt}>{formatTimestamp(step.finishedAt)}</time>
+                  <span className="workflow-step-copy">
+                    <strong>{step.stepTitle}</strong>
+                    <span className="workflow-step-description">{description}</span>
+                    <span className="workflow-step-time">
+                      <Clock3 size={11} aria-hidden="true" />
+                      <time dateTime={step.updatedAt}>
+                        Updated {formatTimestamp(step.updatedAt)}
+                      </time>
+                    </span>
+                    {step.startedAt && (
+                      <span className="workflow-step-time">
+                        Started{' '}
+                        <time dateTime={step.startedAt}>{formatTimestamp(step.startedAt)}</time>
+                      </span>
+                    )}
+                    {step.finishedAt && (
+                      <span className="workflow-step-time">
+                        Finished{' '}
+                        <time dateTime={step.finishedAt}>{formatTimestamp(step.finishedAt)}</time>
+                      </span>
+                    )}
+                    <span className="workflow-step-status">
+                      <WorkflowStatusIcon kind={meta.kind} />
+                      <span>{statusText}</span>
+                    </span>
                   </span>
-                )}
-                <span className="workflow-step-status">
-                  <WorkflowStatusIcon status={step.status} />
-                  {statusLabels[step.status]}
-                </span>
-              </span>
-            </li>
-          ))}
-        </ol>
+                </li>
+              );
+            })}
+          </ol>
+        </>
       ) : (
         <p className="workflow-empty" role="status">
           {sessionActive

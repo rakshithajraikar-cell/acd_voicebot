@@ -25,10 +25,7 @@ test('backend mock completes the W6 stream, approval preview, and privacy flow',
   await page.goto('/');
 
   await expect(page.getByRole('status', { name: 'Application mode' })).toContainText(
-    'BACKEND MOCK',
-  );
-  await expect(page.getByRole('status', { name: 'Application mode' })).toContainText(
-    'Simulated, not real backend enforcement.',
+    'DEMO MODE: simulated data, not real backend enforcement',
   );
   await page.evaluate(() => {
     const status = document.querySelector('[aria-label="Session connection status"]');
@@ -40,6 +37,8 @@ test('backend mock completes the W6 stream, approval preview, and privacy flow',
       sessionStorage.setItem('session-stream-status-history', JSON.stringify(history));
     }).observe(status, { attributes: true, attributeFilter: ['data-stream-status'] });
   });
+
+  await page.getByRole('button', { name: 'New session' }).first().click();
   const screenContext = page.getByRole('switch', { name: 'Screen context (simulated)' });
   await expect(page.getByRole('region', { name: 'Context & Sources' })).toContainText(
     'Simulated, not real backend enforcement',
@@ -53,7 +52,6 @@ test('backend mock completes the W6 stream, approval preview, and privacy flow',
   await expect(connectionStatus).toContainText('Reconnected');
 
   const transcript = page.getByRole('region', { name: 'Conversation transcript' });
-  await expect(transcript).toContainText('Session "Product design review" started.');
   await expect(transcript).toContainText('Help me plan a focused product design review.');
   await expect(transcript).toContainText('Workflow complete. Agenda ready to review.');
 
@@ -70,19 +68,17 @@ test('backend mock completes the W6 stream, approval preview, and privacy flow',
     expect.arrayContaining(['offline', 'reconnecting', 'reconnected']),
   );
 
-  const triggerPreview = page.getByRole('button', { name: 'Open mock approval preview' });
-  await triggerPreview.click();
-  await page.getByRole('button', { name: 'Simulate reject' }).click();
-  const approvalResult = page.getByRole('group', { name: 'Mock approval result' });
-  await expect(approvalResult).toContainText('Rejection simulated, not real backend enforcement.');
-  await expect(approvalResult).toContainText(/no tool was executed/i);
-  await expect(approvalResult).toContainText(/no decision was sent/i);
-  await expect(triggerPreview).toBeFocused();
-  await triggerPreview.click();
-  await page.getByRole('button', { name: 'Simulate approve' }).click();
-  await expect(approvalResult).toContainText('Approval simulated, not real backend enforcement.');
-  await expect(approvalResult).toContainText('No decision was sent; no tool was executed.');
-  await expect(triggerPreview).toBeFocused();
+  // Run rejection scenario via the visible demo selector using the unified ApprovalDecisionDialog
+  await page.getByRole('combobox', { name: 'Demo scenario' }).selectOption('rejection');
+  await page.getByRole('button', { name: 'Run demo scenario' }).click();
+  const approvalPanel = page.getByRole('region', { name: 'Tool approval' });
+  await expect(approvalPanel).toContainText('Approval requested');
+  await expect(approvalPanel).toContainText(
+    'DEMO MODE: simulated data, not real backend enforcement',
+  );
+  await page.getByRole('button', { name: 'Reject action' }).click();
+  await expect(approvalPanel).toContainText('Rejected. No action was taken.');
+  await page.getByRole('button', { name: 'Start a new request' }).click();
 
   await screenContext.focus();
   await page.keyboard.press('Space');
@@ -110,8 +106,9 @@ test('keeps the active session layout within phone and desktop viewports', async
     await page.setViewportSize({ width, height: 1000 });
     await page.goto('/');
     await expect(page.getByRole('status', { name: 'Application mode' })).toContainText(
-      'BACKEND MOCK',
+      'DEMO MODE: simulated data, not real backend enforcement',
     );
+    await page.getByRole('button', { name: 'New session' }).first().click();
     await page.getByRole('button', { name: 'Start session' }).click();
     await expect(page.getByRole('region', { name: 'Conversation transcript' })).toContainText(
       'Help me plan a focused product design review.',

@@ -59,9 +59,17 @@ button {
   color: inherit;
 }
 
-:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
   outline: 3px solid #5147b8;
   outline-offset: 3px;
+}
+
+.pipeline-failure-heading:focus,
+.approval-result-heading:focus,
+.live-voice-heading-focus:focus {
+  outline: 3px solid #5147b8;
+  outline-offset: 3px;
+  border-radius: 4px;
 }
 
 .app-shell {
@@ -850,6 +858,22 @@ h1 {
   color: #b54747;
 }
 
+.input-stage-listening {
+  border-color: #dcd5ff;
+  background: #f0edff;
+  color: #5544a2;
+}
+
+.input-stage-typing {
+  border-color: #cfe0f5;
+  background: #eff6ff;
+  color: #24528a;
+}
+
+.input-stage-idle {
+  color: #626b7e;
+}
+
 .event-stream-error {
   color: #a34826;
   font-size: 10px;
@@ -860,6 +884,83 @@ h1 {
   padding: 5px 8px;
   color: #873e35;
   font-size: 10px;
+}
+
+.pipeline-failure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid #edcfce;
+  border-radius: 10px;
+  font-size: 12px;
+}
+
+.pipeline-failure-timeout {
+  border-style: dashed;
+  border-color: #e5c98b;
+  background: #fff9ec;
+  color: #745210;
+}
+
+.pipeline-failure-offline {
+  border-style: dotted;
+  border-color: #bfd2e8;
+  background: #f2f7fd;
+  color: #214e7d;
+}
+
+.pipeline-failure-error {
+  border-color: #ebb7b5;
+  background: #fff2f1;
+  color: #8e2d2b;
+}
+
+.pipeline-failure-copy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.pipeline-failure-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pipeline-http-status {
+  padding: 1px 6px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.pipeline-failure-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.pipeline-retry-status,
+.api-retry-status,
+.session-retry-status {
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: inherit;
+}
+
+.session-error-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
 }
 
 .empty-transcript {
@@ -990,12 +1091,27 @@ h1 {
 
 .transcript-interim-label {
   padding: 2px 5px;
-  border: 1px solid #d5d9e3;
+  border: 1px dashed #b9c0cf;
   border-radius: 4px;
   background: #f5f6f9;
   color: #596276;
   font-size: 8px;
   font-weight: 600;
+}
+
+.transcript-final-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 5px;
+  border: 1px solid #cfe7d9;
+  border-radius: 4px;
+  background: #edf7f1;
+  color: #216846;
+  font-size: 8px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 
 .transcript-revised-label {
@@ -1032,6 +1148,11 @@ h1 {
 .transcript-item-interim .timeline-notice-text {
   color: #788196;
   font-style: italic;
+}
+
+.transcript-item-final .transcript-content p {
+  color: #2e374b;
+  font-style: normal;
 }
 
 .transcript-content p {
@@ -1124,8 +1245,30 @@ h1 {
   color: #8e95a6;
 }
 
-.composer-placeholder {
+.composer-placeholder,
+.composer-input {
+  flex: 1 1 auto;
   min-width: 0;
+  color: #30384a;
+  font-size: 12px;
+}
+
+.composer-input {
+  border: 0;
+  background: transparent;
+}
+
+.composer-input:focus-visible {
+  border-radius: 6px;
+  outline: 3px solid #5147b8;
+  outline-offset: 2px;
+}
+
+.composer-input::placeholder {
+  color: #626b7e;
+}
+
+.composer-placeholder {
   overflow: hidden;
   color: #a2a8b5;
   font-size: 10px;
@@ -1689,13 +1832,24 @@ h1 {
 }
 
 .api-offline {
-  border-color: #e8dfc7;
-  background: #fffaf0;
-  color: #806b3c;
+  border-color: #bfd2e8;
+  background: #f2f7fd;
+  color: #214e7d;
 }
 
 .api-offline .api-feedback-icon {
-  color: #67521f;
+  color: #214e7d;
+}
+
+.api-timeout {
+  border-style: dashed;
+  border-color: #e5c98b;
+  background: #fff9ec;
+  color: #745210;
+}
+
+.api-timeout .api-feedback-icon {
+  color: #745210;
 }
 
 .api-success .api-feedback-icon {
@@ -1948,6 +2102,34 @@ h1 {
   gap: 12px;
 }
 
+.workflow-plan-ready {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 12px;
+  padding: 5px 9px;
+  border: 1px solid #d3ead9;
+  border-radius: 999px;
+  background: #eaf5ee;
+  color: #286744;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.approval-stage-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 10px;
+  padding: 4px 8px;
+  border: 1px solid #f0d7b4;
+  border-radius: 999px;
+  background: #fff6e8;
+  color: #875916;
+  font-size: 11px;
+  font-weight: 700;
+}
+
 .workflow-step-list {
   display: grid;
   gap: 0;
@@ -2009,7 +2191,10 @@ h1 {
   line-height: 1.45;
 }
 
-.workflow-step-running .workflow-step-copy {
+.workflow-step-running .workflow-step-copy,
+.workflow-step-listening .workflow-step-copy,
+.workflow-step-typing .workflow-step-copy,
+.workflow-step-processing .workflow-step-copy {
   margin-top: -6px;
   padding: 8px 10px;
   border: 1px solid #e3defb;
@@ -2024,6 +2209,7 @@ h1 {
   gap: 4px;
   margin-top: 3px;
   padding: 3px 6px;
+  border: 1px solid #e3e5ec;
   border-radius: 999px;
   background: #f0f1f5;
   color: #626a7d;
@@ -2036,36 +2222,58 @@ h1 {
 }
 
 .workflow-step-running .workflow-step-number,
-.workflow-step-running .workflow-step-status {
+.workflow-step-running .workflow-step-status,
+.workflow-step-listening .workflow-step-number,
+.workflow-step-listening .workflow-step-status,
+.workflow-step-typing .workflow-step-number,
+.workflow-step-typing .workflow-step-status,
+.workflow-step-processing .workflow-step-number,
+.workflow-step-processing .workflow-step-status {
   border-color: #dcd5ff;
   background: #f0edff;
   color: #5544a2;
 }
 
-.workflow-step-running .workflow-step-status svg {
+.workflow-step-running .workflow-step-status svg,
+.workflow-step-listening .workflow-step-status svg,
+.workflow-step-typing .workflow-step-status svg,
+.workflow-step-processing .workflow-step-status svg {
   color: #6253b2;
 }
 
 .workflow-step-succeeded .workflow-step-number,
-.workflow-step-succeeded .workflow-step-status {
+.workflow-step-succeeded .workflow-step-status,
+.workflow-step-completed .workflow-step-number,
+.workflow-step-completed .workflow-step-status,
+.workflow-step-transcript_received .workflow-step-number,
+.workflow-step-transcript_received .workflow-step-status,
+.workflow-step-plan_ready .workflow-step-number,
+.workflow-step-plan_ready .workflow-step-status {
   border-color: #d3ead9;
   background: #eaf5ee;
   color: #286744;
 }
 
-.workflow-step-succeeded .workflow-step-status svg {
+.workflow-step-succeeded .workflow-step-status svg,
+.workflow-step-completed .workflow-step-status svg,
+.workflow-step-transcript_received .workflow-step-status svg,
+.workflow-step-plan_ready .workflow-step-status svg {
   color: #34825d;
 }
 
 .workflow-step-failed .workflow-step-number,
-.workflow-step-failed .workflow-step-status {
-  border-color: #f0d7b4;
+.workflow-step-failed .workflow-step-status,
+.workflow-step-rejected .workflow-step-number,
+.workflow-step-rejected .workflow-step-status {
+  border-color: #f0c2be;
   background: #fff0ee;
   color: #963f39;
 }
 
 .workflow-step-awaiting-approval .workflow-step-number,
-.workflow-step-awaiting-approval .workflow-step-status {
+.workflow-step-awaiting-approval .workflow-step-status,
+.workflow-step-approval_requested .workflow-step-number,
+.workflow-step-approval_requested .workflow-step-status {
   border-color: #f0d7b4;
   background: #fff6e8;
   color: #875916;
@@ -2696,6 +2904,10 @@ h1 {
 }
 
 .api-offline {
+  color: #214e7d;
+}
+
+.api-timeout {
   color: #67521f;
 }
 
@@ -2791,4 +3003,61 @@ h1 {
   .transcript-content p {
     font-size: 13px;
   }
+}
+
+.demo-scenario-controls {
+  display: grid;
+  gap: 8px;
+}
+
+.demo-scenario-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #363e52;
+}
+
+.demo-scenario-select {
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid #d4d8e4;
+  border-radius: 7px;
+  background: #ffffff;
+  color: #1f2433;
+  font-size: 12px;
+}
+
+.demo-scenario-meta {
+  margin: 0;
+  color: #5f687b;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.mode-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 5px 10px;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.mode-indicator-compact {
+  padding: 4px 8px;
+  font-size: 10.5px;
+}
+
+.mode-indicator-demo {
+  border: 1px solid #e7c58a;
+  background: #fff7e6;
+  color: #704409;
+}
+
+.mode-indicator-live {
+  border: 1px solid #b6dfcb;
+  background: #eaf7f0;
+  color: #165b3d;
 }

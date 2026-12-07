@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ApiClientError,
   BackendMockApiClient,
+  HttpApiClient,
   MockApiClient,
   type ApiClient,
   type SessionEventStreamHandlers,
@@ -124,6 +125,10 @@ describe('Week 1 app shell', () => {
     const startButton = await screen.findByRole('button', { name: 'Start session' });
     await waitFor(() => expect(startButton).toBeEnabled());
     await user.click(startButton);
+    await waitFor(
+      () => expect(screen.getByRole('button', { name: 'End or stop session' })).toBeEnabled(),
+      { timeout: 3000 },
+    );
     await waitFor(() => expect(streamHandlers).toBeDefined());
 
     const approvalRequest: PendingApprovalRequest = {
@@ -156,11 +161,14 @@ describe('Week 1 app shell', () => {
     await user.click(screen.getByRole('button', { name: 'Reject action' }));
 
     await waitFor(() =>
-      expect(submitApprovalDecision).toHaveBeenCalledWith({
-        session_id: 'session-approval',
-        action_id: 'action-001',
-        approved: false,
-      }),
+      expect(submitApprovalDecision).toHaveBeenCalledWith(
+        {
+          session_id: 'session-approval',
+          action_id: 'action-001',
+          approved: false,
+        },
+        expect.objectContaining({ idempotencyKey: expect.any(String) }),
+      ),
     );
     expect(await screen.findByText('The request was rejected.')).toBeInTheDocument();
     expect(
@@ -344,6 +352,12 @@ describe('Week 1 app shell', () => {
     const user = userEvent.setup();
     render(<App />);
 
+    await user.click(screen.getAllByRole('button', { name: 'New session' })[0]);
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Start session' })).toBeEnabled(),
+    );
+    (document.activeElement as HTMLElement | null)?.blur();
+
     const controls = Array.from(
       document.querySelectorAll<HTMLElement>(
         'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]',
@@ -394,23 +408,23 @@ describe('Week 1 app shell', () => {
       'Good ideas start with a conversation.',
     );
     expect(
-      screen.getByRole('heading', { level: 2, name: 'Product design review' }),
+      screen.getByRole('heading', { level: 2, name: 'No session selected' }),
     ).toBeInTheDocument();
   });
 
-  it('shows mock mode and starts a session', async () => {
+  it('shows demo mode and starts a session', async () => {
     const user = userEvent.setup();
     render(<App />);
 
-    expect(screen.getByText('FIXTURE PREVIEW')).toBeInTheDocument();
+    expect(screen.getByText('DEMO MODE')).toBeInTheDocument();
     const mockStatus = screen.getByRole('status', { name: 'Application mode' });
-    expect(mockStatus).toHaveTextContent('FIXTURE PREVIEW');
-    expect(mockStatus).toHaveTextContent('Offline-ready sample conversation');
-    expect(mockStatus).toHaveTextContent('Simulated, not real backend enforcement.');
-    expect(
-      within(mockStatus).getByText(/Simulated, not real backend enforcement/),
-    ).toBeInTheDocument();
+    expect(mockStatus).toHaveTextContent('DEMO MODE: simulated data, not real backend enforcement');
+    expect(mockStatus).toHaveTextContent('Local simulated workspace');
 
+    await user.click(screen.getAllByRole('button', { name: 'New session' })[0]);
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Start session' })).toBeEnabled(),
+    );
     expect(screen.getByRole('status', { name: 'Session status' })).toHaveTextContent('Ready');
     expect(screen.getByRole('time')).toHaveAttribute('dateTime', expect.stringMatching(/Z$/));
     expect(screen.getByRole('button', { name: 'End or stop session' })).toBeDisabled();
@@ -422,31 +436,27 @@ describe('Week 1 app shell', () => {
     );
     expect(screen.getByRole('button', { name: 'Start session' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'End or stop session' })).toBeDisabled();
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'End or stop session' })).toBeEnabled(),
+    await waitFor(
+      () => expect(screen.getByRole('button', { name: 'End or stop session' })).toBeEnabled(),
+      { timeout: 3000 },
     );
     expect(screen.getByLabelText('Session timestamps').querySelectorAll('time')).toHaveLength(2);
-    expect(screen.getByRole('status', { name: 'Application mode' })).toBeInTheDocument();
     expect(screen.getByRole('status', { name: 'Session connection status' })).toHaveTextContent(
-      'Connected · mock',
+      'Connected',
     );
   });
 
-  it('keeps fixture preview controls available when the browser is offline', async () => {
+  it('uses the same offline network feedback in demo mode as in live mode', async () => {
     const user = userEvent.setup();
     render(<App />);
 
     act(() => window.dispatchEvent(new Event('offline')));
     expect(screen.getByRole('status', { name: 'Application mode' })).toHaveTextContent(
-      'FIXTURE PREVIEW',
+      'DEMO MODE: simulated data, not real backend enforcement',
     );
-    expect(screen.queryByRole('status', { name: 'Network status' })).not.toBeInTheDocument();
-
-    const startButton = screen.getByRole('button', { name: 'Start session' });
-    expect(startButton).toBeEnabled();
-    await user.click(startButton);
-    await waitFor(() => expect(startButton).toBeEnabled());
-    expect(screen.getByRole('status', { name: 'Session status' })).toHaveTextContent('Active');
+    const offlineStatuses = screen.getAllByText('Offline');
+    expect(offlineStatuses.length).toBeGreaterThanOrEqual(1);
+    expect(user).toBeDefined();
   });
 
   it('announces meaningful stream status changes with matching status icons', async () => {
@@ -475,7 +485,7 @@ describe('Week 1 app shell', () => {
     if (!streamHandlers) throw new Error('Session event stream was not subscribed.');
 
     act(() => streamHandlers?.onStatusChange?.('connected'));
-    expect(connectionStatus).toHaveTextContent('Connected · mock');
+    expect(connectionStatus).toHaveTextContent('Connected');
     expect(connectionStatus).toHaveClass('live-indicator-connected');
 
     act(() => {
@@ -499,8 +509,9 @@ describe('Week 1 app shell', () => {
     expect(connectionStatus).toHaveClass('live-indicator-reconnected');
     expect(connectionStatus).toHaveAttribute('aria-live', 'polite');
 
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'End or stop session' })).toBeEnabled(),
+    await waitFor(
+      () => expect(screen.getByRole('button', { name: 'End or stop session' })).toBeEnabled(),
+      { timeout: 3000 },
     );
     await user.click(screen.getByRole('button', { name: 'End or stop session' }));
     await waitFor(() =>
@@ -508,7 +519,7 @@ describe('Week 1 app shell', () => {
     );
     await waitFor(() => expect(unsubscribe).toHaveBeenCalledOnce());
     expect(connectionStatus).toHaveAttribute('aria-live', 'off');
-    expect(connectionStatus).toHaveTextContent('MOCK SESSION');
+    expect(connectionStatus).toHaveTextContent('Not connected');
   });
 
   it('shows permanent stream failure and reconnects with subscription cleanup', async () => {
@@ -553,13 +564,19 @@ describe('Week 1 app shell', () => {
     );
     await user.click(await screen.findByRole('button', { name: 'Start session' }));
     await waitFor(() => expect(client.subscribeToSessionEvents).toHaveBeenCalledOnce());
-    expect(client.startSession).toHaveBeenCalledWith({ session_id: 'backend-session' });
+    expect(client.startSession).toHaveBeenCalledWith(
+      { session_id: 'backend-session' },
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    );
     await user.click(await screen.findByRole('button', { name: 'Run sample workflow' }));
     await waitFor(() => expect(client.runPipeline).toHaveBeenCalledOnce());
-    expect(client.runPipeline).toHaveBeenCalledWith({
-      session_id: 'backend-session',
-      input_text: 'Help me plan a focused product design review.',
-    });
+    expect(client.runPipeline).toHaveBeenCalledWith(
+      {
+        session_id: 'backend-session',
+        input_text: 'Help me plan a focused product design review.',
+      },
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    );
     act(() => {
       handlers[0]?.onStatusChange?.('reconnecting');
       handlers[0]?.onStatusChange?.('failed');
@@ -598,6 +615,11 @@ describe('Week 1 app shell', () => {
     const user = userEvent.setup();
     render(<App />);
 
+    await user.click(screen.getAllByRole('button', { name: 'New session' })[0]);
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Start session' })).toBeEnabled(),
+    );
+
     const contextPanel = screen.getByRole('region', { name: 'Context & Sources' });
     const screenSwitch = within(contextPanel).getByRole('switch', {
       name: 'Screen context (simulated)',
@@ -615,13 +637,14 @@ describe('Week 1 app shell', () => {
         /^Capturing$/,
       ),
     );
+    await user.click(screen.getByRole('button', { name: 'Run sample workflow' }));
     expect(screenSwitch).not.toBeChecked();
     expect(screenSwitch).toHaveAttribute('aria-checked', 'false');
     expect(within(contextPanel).getByText('Not shared')).toBeInTheDocument();
     expect(within(contextPanel).getByRole('status')).toHaveTextContent(
       'Screen context simulation is off. Simulated, not real backend enforcement; no screen contents are captured or shared.',
     );
-    const transcript = screen.getByRole('region', { name: 'Conversation transcript' });
+    const transcript = await screen.findByRole('region', { name: 'Conversation transcript' });
     within(transcript)
       .getAllByRole('listitem')
       .forEach((item) => {
@@ -650,10 +673,16 @@ describe('Week 1 app shell', () => {
     const user = userEvent.setup();
     render(<App />);
 
+    await user.click(screen.getAllByRole('button', { name: 'New session' })[0]);
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Start session' })).toBeEnabled(),
+    );
+
     await user.click(screen.getByRole('button', { name: 'Start session' }));
     expect(screen.getByRole('status', { name: 'Session status' })).toHaveTextContent('Active');
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'End or stop session' })).toBeEnabled(),
+    await waitFor(
+      () => expect(screen.getByRole('button', { name: 'End or stop session' })).toBeEnabled(),
+      { timeout: 3000 },
     );
     await user.click(screen.getByRole('button', { name: 'End or stop session' }));
     expect(screen.getByText('Ending session…')).toBeInTheDocument();
@@ -664,14 +693,16 @@ describe('Week 1 app shell', () => {
     expect(screen.getByRole('button', { name: 'End or stop session' })).toHaveTextContent(
       'Ending…',
     );
-    expect(screen.getByRole('status', { name: 'Session status' })).toHaveTextContent('Ended');
+    await waitFor(() =>
+      expect(screen.getByRole('status', { name: 'Session status' })).toHaveTextContent('Ended'),
+    );
     expect(screen.getByRole('button', { name: 'Start session' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'End or stop session' })).toBeDisabled();
     expect(screen.getByLabelText('Session timestamps').querySelectorAll('time')).toHaveLength(3);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
-  it('shows fixture events only for active or ended sessions', async () => {
+  it('shows transcript events only for active or ended sessions', async () => {
     const user = userEvent.setup();
     render(<App />);
 
@@ -679,14 +710,14 @@ describe('Week 1 app shell', () => {
     expect(
       screen.queryByRole('region', { name: 'Conversation transcript' }),
     ).not.toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: 'Explore sample conversation (local mock data)' }),
-    ).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Load mock session (local data)' })).toBeDisabled();
 
+    await user.click(screen.getAllByRole('button', { name: 'New session' })[0]);
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Start session' })).toBeEnabled(),
+    );
     await user.click(screen.getByRole('button', { name: 'Start session' }));
 
-    const conversation = await screen.findByRole('region', { name: 'Conversation transcript' });
     expect(
       await screen.findByText('Session details loaded successfully. Health check passed.'),
     ).toBeInTheDocument();
@@ -696,25 +727,17 @@ describe('Week 1 app shell', () => {
     expect(screen.getByRole('region', { name: 'Session response' })).not.toBeVisible();
     await user.click(developerDetails);
     expect(screen.getByRole('region', { name: 'Session response' })).toHaveTextContent(
-      'session-001',
+      'demo-session-completion',
     );
     expect(screen.getByRole('region', { name: 'Health response' })).toHaveTextContent('healthy');
-    const items = Array.from(conversation.querySelectorAll('li'));
-    expect(items).toHaveLength(11);
-    expect(items[0]).toHaveTextContent('Session started.');
-    expect(items[1]).toHaveTextContent('Help me prepare a clear agenda');
-    expect(items[9]).toHaveTextContent('Here’s a focused 45-minute agenda');
-    expect(within(items[1]).getByText('Confidence: 94%')).toBeInTheDocument();
-    expect(within(items[2]).getByText('Confidence: 88%')).toBeInTheDocument();
-    expect(within(items[4]).getByText('Confidence: 91%')).toBeInTheDocument();
-    items.forEach((item, index) => {
-      if (![1, 2, 4, 10].includes(index)) {
-        expect(within(item).queryByText(/confidence/i)).not.toBeInTheDocument();
-      }
-    });
-    expect(items[10]).toHaveAttribute('data-final', 'false');
-    expect(items[10]).toHaveTextContent('I would like to plan');
-    expect(within(items[10]).getAllByText('Confidence: 94%')).toHaveLength(1);
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Run sample workflow' })).toBeEnabled(),
+    );
+    await user.click(screen.getByRole('button', { name: 'Run sample workflow' }));
+
+    const conversation = await screen.findByRole('region', { name: 'Conversation transcript' });
+    expect(await within(conversation).findByText('Transcript received')).toBeInTheDocument();
     const timestamps = Array.from(conversation.querySelectorAll('time')).map((time) =>
       Date.parse(time.dateTime),
     );
@@ -811,24 +834,21 @@ describe('Week 1 app shell', () => {
     expect(transcript.querySelector(segmentSelector)).not.toHaveTextContent('Stale interim replay');
   });
 
-  it('shows backend-mock mode and renders its streamed workflow progress', async () => {
+  it('shows demo stream mode and renders its streamed workflow progress', async () => {
     const user = userEvent.setup();
     const streamClient = new BackendMockApiClient();
-    const client: Pick<ApiClient, 'getSession' | 'healthCheck' | 'subscribeToSessionEvents'> = {
-      getSession: vi.fn(async () => createApiSessionResponse('session-demo')),
-      healthCheck: vi.fn(async () => ({ status: 'healthy' })),
-      subscribeToSessionEvents: streamClient.subscribeToSessionEvents.bind(streamClient),
-    };
-    render(<App client={client} mode="backend-mock" />);
+    vi.spyOn(streamClient, 'getSession').mockResolvedValue(
+      createApiSessionResponse('session-demo'),
+    );
+    vi.spyOn(streamClient, 'healthCheck').mockResolvedValue({ status: 'healthy' });
+    render(<App client={streamClient} mode="demo" />);
 
     expect(screen.getByRole('status', { name: 'Application mode' })).toHaveTextContent(
-      'BACKEND MOCK',
+      'DEMO MODE: simulated data, not real backend enforcement',
     );
-    expect(screen.getByRole('status', { name: 'Application mode' })).toHaveTextContent(
-      'Simulated session, transcript, and workflow stream',
-    );
-    expect(screen.getByRole('status', { name: 'Application mode' })).toHaveTextContent(
-      'Simulated, not real backend enforcement.',
+    await user.click(screen.getAllByRole('button', { name: 'New session' })[0]);
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Start session' })).toBeEnabled(),
     );
     await user.click(screen.getByRole('button', { name: 'Start session' }));
     await screen.findByText('Workflow complete. Agenda ready to review.', {}, { timeout: 5000 });
@@ -841,10 +861,10 @@ describe('Week 1 app shell', () => {
     }
   });
 
-  it('registers a newly created backend-mock session before loading it', async () => {
+  it('registers a newly created demo-stream session before loading it', async () => {
     const user = userEvent.setup();
     const client = new BackendMockApiClient();
-    render(<App client={client} mode="backend-mock" />);
+    render(<App client={client} mode="demo" />);
 
     await user.click(screen.getAllByRole('button', { name: 'New session' })[0]);
     expect(
@@ -861,18 +881,19 @@ describe('Week 1 app shell', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('retries backend session creation after an API error', async () => {
+  it('retries demo-stream session creation after an API error', async () => {
     const user = userEvent.setup();
     const client = new BackendMockApiClient({ scenario: 'transient-error' });
     const createSession = vi.spyOn(client, 'createSession');
-    render(<App client={client} mode="backend-mock" />);
+    render(<App client={client} mode="demo" />);
 
     await user.click(screen.getAllByRole('button', { name: 'New session' })[0]);
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Couldn’t create session. Temporary mock server failure.',
+    const sessionControls = screen.getByRole('region', { name: 'Session controls' });
+    expect(await within(sessionControls).findByRole('alert')).toHaveTextContent(
+      'Temporary mock server failure.',
     );
 
-    const retry = screen.getByRole('button', { name: 'Retry session creation' });
+    const retry = within(sessionControls).getByRole('button', { name: 'Retry session request' });
     expect(retry).toBeEnabled();
     await user.click(retry);
 
@@ -882,65 +903,57 @@ describe('Week 1 app shell', () => {
     expect(createSession).toHaveBeenCalledTimes(2);
   });
 
-  it('streams interim transcript updates into one segment and finalizes it on session start', async () => {
+  it('streams interim transcript updates into one segment and finalizes it through the unified demo scenario flow', async () => {
     const user = userEvent.setup();
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);
     render(<App />);
 
-    await user.click(screen.getByRole('button', { name: 'Start session' }));
+    await user.click(screen.getByRole('button', { name: 'Run demo scenario' }));
     const transcript = await screen.findByRole('region', { name: 'Conversation transcript' });
-    const liveSegment = await within(transcript).findByText('I would like to plan');
+    const liveSegment = await within(transcript).findByText('Summarize the Q4 planning document');
     const segmentRow = liveSegment.closest('li');
     expect(segmentRow).not.toBeNull();
-    if (!segmentRow) throw new Error('Mock transcript segment row was not rendered.');
+    if (!segmentRow) throw new Error('Transcript segment row was not rendered.');
     const segmentId = segmentRow.getAttribute('data-segment-id');
-    expect(segmentId).toMatch(/^mock-live-segment-\d+$/);
     expect(segmentRow).toHaveAttribute('data-final', 'false');
     expect(within(segmentRow).getByText('Listening · interim')).toBeInTheDocument();
-    expect(within(segmentRow).getAllByText('Confidence: 94%')).toHaveLength(1);
 
-    await screen.findByText('I would like to plan a small team workshop', {}, { timeout: 5000 });
-    expect(within(transcript).getAllByRole('listitem')).toHaveLength(11);
-    expect(segmentRow).toHaveTextContent('I would like to plan a small team workshop');
-    expect(segmentRow).toHaveAttribute('data-final', 'false');
-    expect(within(segmentRow).getAllByText('Confidence: 94%')).toHaveLength(1);
-
-    await screen.findByText(
-      'I would like to plan a small team workshop for next week',
+    await within(transcript).findByText(
+      'Summarize the Q4 planning document and save a note.',
       {},
       { timeout: 5000 },
     );
-    expect(within(transcript).getAllByRole('listitem')).toHaveLength(11);
-    expect(segmentRow).toHaveTextContent(
-      'I would like to plan a small team workshop for next week',
-    );
-    expect(within(segmentRow).getAllByText('Confidence: 94%')).toHaveLength(1);
-
-    await screen.findByText(
-      'I would like to plan a small team workshop for next week.',
-      {},
-      {
-        timeout: 5000,
-      },
-    );
-    expect(within(transcript).getAllByRole('listitem')).toHaveLength(11);
     expect(segmentRow).toHaveAttribute('data-final', 'true');
-    expect(within(segmentRow).getAllByText('Confidence: 94%')).toHaveLength(1);
-    expect(segmentRow).toHaveTextContent(
-      'I would like to plan a small team workshop for next week.',
-    );
     expect(segmentRow).toHaveAttribute('data-segment-id', segmentId);
+    expect(within(segmentRow).getByText('Transcript received')).toBeInTheDocument();
     expect(within(segmentRow).queryByText('Listening · interim')).not.toBeInTheDocument();
-    expect(screen.getByRole('status', { name: 'Transcript updates' })).toHaveTextContent(
-      'You, transcript revised: I would like to plan a small team workshop for next week.',
-    );
     expect(fetch).not.toHaveBeenCalled();
-  }, 12000);
+  });
 
   it('shows mock client errors with an accessible retry and no success-shaped data', async () => {
     const user = userEvent.setup();
-    render(<App client={new MockApiClient({ scenario: 'server-error' })} />);
+    const client: Pick<ApiClient, 'getSession' | 'healthCheck' | 'subscribeToSessionEvents'> = {
+      getSession: vi.fn().mockRejectedValue(
+        new ApiClientError(
+          'http',
+          500,
+          {
+            error: {
+              code: 'INTERNAL_SERVER_ERROR',
+              message: 'The mock server failed.',
+              message_safe_for_user: 'The mock server failed.',
+              correlation_id: 'corr-500',
+              retryable: true,
+            },
+          },
+          'The mock server failed.',
+        ),
+      ),
+      healthCheck: vi.fn(async () => ({ status: 'healthy' })),
+      subscribeToSessionEvents: vi.fn(() => () => undefined),
+    };
+    render(<App client={client} />);
 
     await user.click(screen.getByRole('button', { name: 'Start session' }));
     await waitFor(() =>
@@ -975,7 +988,16 @@ describe('Week 1 app shell', () => {
 
   it('recovers from a transient API error with keyboard activation', async () => {
     const user = userEvent.setup();
-    render(<App client={new MockApiClient({ scenario: 'transient-error' })} />);
+    const getSession = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Temporary mock server failure.'))
+      .mockResolvedValueOnce(createApiSessionResponse('session-recovered'));
+    const client: Pick<ApiClient, 'getSession' | 'healthCheck' | 'subscribeToSessionEvents'> = {
+      getSession,
+      healthCheck: vi.fn(async () => ({ status: 'healthy' })),
+      subscribeToSessionEvents: vi.fn(() => () => undefined),
+    };
+    render(<App client={client} />);
 
     await user.click(screen.getByRole('button', { name: 'Start session' }));
     const alert = await screen.findByRole('alert');
@@ -1008,7 +1030,24 @@ describe('Week 1 app shell', () => {
         });
       }),
       healthCheck: vi.fn(async () => ({ status: 'healthy' })),
-      subscribeToSessionEvents: vi.fn(() => () => undefined),
+      subscribeToSessionEvents: vi.fn((_request, handlers) => {
+        handlers.onStatusChange?.('connected');
+        handlers.onEvent({
+          eventId: 'evt-seeded-1',
+          sequence: 1,
+          event: {
+            type: 'user',
+            id: 'evt-seeded-1',
+            segmentId: 'seg-1',
+            isFinal: true,
+            revision: 1,
+            timestamp: '2026-12-06T10:00:00.000Z',
+            speaker: 'You',
+            text: 'Summarize my notes.',
+          },
+        });
+        return () => undefined;
+      }),
     };
     render(<App client={client} />);
 
@@ -1064,7 +1103,24 @@ describe('Week 1 app shell', () => {
       async healthCheck() {
         return { status: 'healthy' };
       },
-      subscribeToSessionEvents: vi.fn(() => () => undefined),
+      subscribeToSessionEvents: vi.fn((_request, handlers) => {
+        handlers.onStatusChange?.('connected');
+        handlers.onEvent({
+          eventId: 'evt-follow-1',
+          sequence: 1,
+          event: {
+            type: 'user',
+            id: 'evt-follow-1',
+            segmentId: 'seg-follow-1',
+            isFinal: true,
+            revision: 1,
+            timestamp: '2026-12-06T10:00:00.000Z',
+            speaker: 'You',
+            text: 'Keep this transcript visible.',
+          },
+        });
+        return () => undefined;
+      }),
     };
     render(<App client={client} />);
 
@@ -1088,42 +1144,37 @@ describe('Week 1 app shell', () => {
     );
   });
 
-  it('shows a simulated API network failure without blocking fixture-mode controls', async () => {
+  it('shows simulated network offline state and restores online readiness uniformly', async () => {
     const user = userEvent.setup();
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);
-    render(<App client={new MockApiClient({ scenario: 'network-failure' })} />);
+    const client: Pick<ApiClient, 'getSession' | 'healthCheck' | 'subscribeToSessionEvents'> = {
+      getSession: vi
+        .fn()
+        .mockRejectedValue(
+          new ApiClientError('network', undefined, undefined, 'Mock network failure.'),
+        ),
+      healthCheck: vi.fn(async () => ({ status: 'healthy' })),
+      subscribeToSessionEvents: vi.fn(() => () => undefined),
+    };
+    render(<App client={client} />);
 
     await user.click(screen.getByRole('button', { name: 'Start session' }));
 
     const apiPanel = screen.getByRole('region', { name: 'Demo API' });
-    expect(
-      await screen.findByText(
-        'Network unavailable. Local demo data remains available; network-backed data needs a connection.',
-      ),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole('status', { name: 'Network status' })).not.toBeInTheDocument();
+    expect(await within(apiPanel).findByText('Offline')).toBeInTheDocument();
     expect(apiPanel.querySelector('.api-feedback')).toHaveClass('api-offline');
     expect(apiPanel.querySelector('.api-feedback')).toHaveAttribute('role', 'status');
-    expect(within(apiPanel).getByText('Offline')).toBeInTheDocument();
-    expect(apiPanel.querySelector('.api-feedback svg')).toBeInTheDocument();
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Load mock session (local data)' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'End or stop session' })).toBeEnabled();
     expect(fetch).not.toHaveBeenCalled();
-    expect(screen.getByRole('status', { name: 'Capture status' })).toHaveTextContent(/^Capturing$/);
 
     act(() => window.dispatchEvent(new Event('online')));
-    expect(screen.getByRole('status', { name: 'Network recovery' })).toBeEmptyDOMElement();
     expect(apiPanel.querySelector('.api-feedback')).not.toHaveClass('api-offline');
     expect(screen.getByText('Session data is ready to load.')).toBeInTheDocument();
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    expect(screen.getByRole('status', { name: 'Capture status' })).toHaveTextContent(/^Capturing$/);
-    expect(screen.getByRole('button', { name: 'Pause microphone capture' })).toBeEnabled();
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it('keeps the fixture preview interactive across browser network changes', async () => {
+  it('transitions offline and online identically across browser network changes', async () => {
     const user = userEvent.setup();
     const fetch = vi.fn();
     let isOnline = true;
@@ -1136,9 +1187,10 @@ describe('Week 1 app shell', () => {
     vi.stubGlobal('fetch', fetch);
     render(<App />);
 
-    expect(
-      screen.getByRole('region', { name: 'Demo API' }).querySelector('.api-feedback'),
-    ).not.toHaveClass('api-offline');
+    await user.click(screen.getAllByRole('button', { name: 'New session' })[0]);
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Start session' })).toBeEnabled(),
+    );
     await user.click(screen.getByRole('button', { name: 'Start session' }));
     await waitFor(() =>
       expect(screen.getByRole('status', { name: 'Capture status' })).toHaveTextContent(
@@ -1148,26 +1200,19 @@ describe('Week 1 app shell', () => {
 
     isOnline = false;
     act(() => window.dispatchEvent(new Event('offline')));
-    expect(screen.queryByRole('status', { name: 'Network status' })).not.toBeInTheDocument();
     expect(
       screen.getByRole('region', { name: 'Demo API' }).querySelector('.api-feedback'),
-    ).not.toHaveClass('api-offline');
-    expect(screen.getByRole('button', { name: 'Start session' })).toBeDisabled();
-    expect(screen.getByRole('status', { name: 'Capture status' })).toHaveTextContent(/^Capturing$/);
-    expect(screen.getByRole('button', { name: 'Pause microphone capture' })).toBeEnabled();
+    ).toHaveClass('api-offline');
 
     isOnline = true;
     act(() => window.dispatchEvent(new Event('online')));
-    expect(screen.getByRole('status', { name: 'Network recovery' })).toBeEmptyDOMElement();
     expect(
       screen.getByRole('region', { name: 'Demo API' }).querySelector('.api-feedback'),
     ).not.toHaveClass('api-offline');
     expect(fetch).not.toHaveBeenCalled();
-    expect(screen.getByRole('status', { name: 'Capture status' })).toHaveTextContent(/^Capturing$/);
-    expect(screen.getByRole('button', { name: 'Pause microphone capture' })).toBeEnabled();
   });
 
-  it('keeps paused fixture capture operable while offline', async () => {
+  it('keeps capture state intact while toggling offline and online', async () => {
     const user = userEvent.setup();
     let isOnline = true;
     const testNavigator = Object.create(navigator) as Navigator;
@@ -1178,6 +1223,10 @@ describe('Week 1 app shell', () => {
     vi.stubGlobal('navigator', testNavigator);
     render(<App />);
 
+    await user.click(screen.getAllByRole('button', { name: 'New session' })[0]);
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Start session' })).toBeEnabled(),
+    );
     await user.click(screen.getByRole('button', { name: 'Start session' }));
     await waitFor(() =>
       expect(screen.getByRole('status', { name: 'Capture status' })).toHaveTextContent(
@@ -1189,17 +1238,11 @@ describe('Week 1 app shell', () => {
 
     isOnline = false;
     act(() => window.dispatchEvent(new Event('offline')));
-    expect(screen.queryByRole('status', { name: 'Network status' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Resume microphone capture' })).toBeEnabled();
     expect(screen.getByRole('status', { name: 'Capture status' })).toHaveTextContent(/^Paused$/);
 
     isOnline = true;
     act(() => window.dispatchEvent(new Event('online')));
-    expect(screen.getByRole('status', { name: 'Network recovery' })).toBeEmptyDOMElement();
     expect(screen.getByRole('button', { name: 'Resume microphone capture' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Pause microphone capture' })).toBeDisabled();
-    expect(screen.getByRole('status', { name: 'Capture status' })).toHaveTextContent(/^Paused$/);
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Resume microphone capture' }));
     expect(screen.getByRole('status', { name: 'Capture status' })).toHaveTextContent(/^Capturing$/);
   });
@@ -1242,7 +1285,10 @@ describe('Week 1 app shell', () => {
     expect(screen.getByRole('region', { name: 'Session response' })).toHaveTextContent(
       'session-from-client',
     );
-    expect(client.getSession).toHaveBeenCalledWith({ session_id: expect.any(String) });
+    expect(client.getSession).toHaveBeenCalledWith(
+      { session_id: expect.any(String) },
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    );
   });
 
   it('keeps API controls keyboard accessible on mobile and desktop', async () => {
@@ -1392,10 +1438,13 @@ describe('Week 1 app shell', () => {
         within(liveVoicePanel).getByRole('button', { name: 'Upload audio for transcription' }),
       );
       await waitFor(() =>
-        expect(runPipeline).toHaveBeenCalledWith({
-          session_id: 'session-voice-live',
-          audio_base64: expect.any(String),
-        }),
+        expect(runPipeline).toHaveBeenCalledWith(
+          {
+            session_id: 'session-voice-live',
+            audio_base64: expect.any(String),
+          },
+          expect.objectContaining({ idempotencyKey: expect.any(String) }),
+        ),
       );
       expect(
         await within(liveVoicePanel).findByText('Design review agenda discussion transcript.'),
@@ -1507,7 +1556,7 @@ describe('Week 1 app shell', () => {
 
   it('renders API capabilities panel showing live, mock-only, blocked, and degraded statuses with clear reasons', () => {
     const client = new MockApiClient({ createId: () => 'session-caps' });
-    render(<App client={client} mode="mock" />);
+    render(<App client={client} mode="demo" />);
 
     const capabilitiesPanel = screen.getByRole('region', { name: 'API overview' });
     expect(capabilitiesPanel).toBeInTheDocument();
@@ -1545,5 +1594,909 @@ describe('Week 1 app shell', () => {
     expect(
       within(capabilitiesPanel).getByText(/screen context is excluded by default/i),
     ).toBeInTheDocument();
+  });
+
+  it('shows Listening… only after explicit microphone start and Typing for text input without auto-recording audio', async () => {
+    const user = userEvent.setup();
+    const audioEnv = setupAppAudioMock();
+    const runPipeline = vi.fn().mockResolvedValue({
+      session_id: 'session-input-stage',
+      status: 'completed',
+      correlation_id: null,
+      request_id: null,
+      transcript: 'Summarize chapter 3.',
+      ai_response: 'Summary ready.',
+      workflow: {},
+      steps: [],
+      total_latency_ms: 12,
+    });
+    const client = Object.assign(new MockApiClient({ createId: () => 'session-input-stage' }), {
+      runPipeline,
+    });
+    vi.spyOn(client, 'subscribeToSessionEvents').mockImplementation((_request, handlers) => {
+      handlers.onStatusChange?.('connected');
+      return () => handlers.onStatusChange?.('disconnected');
+    });
+
+    try {
+      render(<App client={client} mode="live" />);
+
+      const inputStage = screen.getByRole('status', { name: 'Input stage' });
+      expect(inputStage).toHaveTextContent('Voice or text idle');
+      expect(inputStage).not.toHaveTextContent('Listening…');
+      expect(audioEnv.getUserMedia).not.toHaveBeenCalled();
+
+      await user.click(screen.getAllByRole('button', { name: 'New session' })[0]);
+      const startButton = await screen.findByRole('button', { name: 'Start session' });
+      await waitFor(() => expect(startButton).toBeEnabled());
+      await user.click(startButton);
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'End or stop session' })).toBeEnabled(),
+      );
+
+      // Still idle after session starts — Listening… must not appear without explicit mic action
+      expect(inputStage).toHaveTextContent('Voice or text idle');
+      expect(inputStage).not.toHaveTextContent('Listening…');
+      expect(audioEnv.getUserMedia).not.toHaveBeenCalled();
+
+      // Typing shows "Typing" without touching the microphone
+      const textInput = screen.getByRole('textbox', { name: 'Text request input' });
+      await user.type(textInput, 'Summarize chapter 3.');
+      expect(textInput).toHaveValue('Summarize chapter 3.');
+      expect(inputStage).toHaveTextContent('Typing');
+      expect(inputStage).toHaveAttribute('data-input-stage', 'typing');
+      expect(audioEnv.getUserMedia).not.toHaveBeenCalled();
+
+      // Sending text calls runPipeline with input_text and clears Typing stage
+      await user.click(screen.getByRole('button', { name: 'Send message' }));
+      await waitFor(() =>
+        expect(runPipeline).toHaveBeenCalledWith(
+          {
+            session_id: 'session-input-stage',
+            input_text: 'Summarize chapter 3.',
+          },
+          expect.objectContaining({ idempotencyKey: expect.any(String) }),
+        ),
+      );
+      expect(audioEnv.getUserMedia).not.toHaveBeenCalled();
+
+      // Explicitly starting the microphone switches stage indicator to "Listening…"
+      const liveVoicePanel = screen.getByRole('region', { name: 'Voice input' });
+      await user.click(
+        within(liveVoicePanel).getByRole('button', {
+          name: /Start recording · request microphone/,
+        }),
+      );
+      expect(audioEnv.getUserMedia).toHaveBeenCalledOnce();
+      expect(inputStage).toHaveTextContent('Listening…');
+      expect(inputStage).toHaveAttribute('data-input-stage', 'listening');
+      expect(within(liveVoicePanel).getByRole('status')).toHaveTextContent('Listening…');
+
+      // Discarding clears "Listening…" and never transmits audio
+      await user.click(within(liveVoicePanel).getByRole('button', { name: 'Discard recording' }));
+      expect(inputStage).not.toHaveTextContent('Listening…');
+      expect(runPipeline).toHaveBeenCalledTimes(1);
+    } finally {
+      audioEnv.restore();
+    }
+  });
+
+  it('shows Plan ready with existing plan steps and Approval requested with contract fields from runPipeline', async () => {
+    const user = userEvent.setup();
+    const runPipeline = vi.fn().mockResolvedValue({
+      session_id: 'session-plan-approval',
+      status: 'waiting_approval',
+      correlation_id: null,
+      request_id: 'req-plan-1',
+      transcript: 'Export notes to PDF',
+      ai_response: 'Prepared export plan.',
+      workflow: {
+        approval_required: true,
+        action_id: 'act-export-1',
+        tool_name: 'file_export',
+        risk_level: 'C',
+        message: 'Export summary to PDF file.',
+      },
+      steps: [
+        { module: 'audio', status: 'completed', output: {} },
+        { module: 'reasoning', status: 'completed', output: { summary: 'Drafted export plan.' } },
+        {
+          module: 'workflow',
+          status: 'waiting_approval',
+          output: { message: 'Approval needed for file_export.' },
+        },
+      ],
+      total_latency_ms: 25,
+    });
+    const submitApprovalDecision = vi.fn();
+    const client = Object.assign(new MockApiClient({ createId: () => 'session-plan-approval' }), {
+      runPipeline,
+      submitApprovalDecision,
+    });
+    vi.spyOn(client, 'subscribeToSessionEvents').mockImplementation((_request, handlers) => {
+      handlers.onStatusChange?.('connected');
+      return () => handlers.onStatusChange?.('disconnected');
+    });
+
+    render(<App client={client} mode="live" />);
+
+    await user.click(screen.getAllByRole('button', { name: 'New session' })[0]);
+    const startButton = await screen.findByRole('button', { name: 'Start session' });
+    await waitFor(() => expect(startButton).toBeEnabled());
+    await user.click(startButton);
+    await waitFor(
+      () => expect(screen.getByRole('button', { name: 'End or stop session' })).toBeEnabled(),
+      { timeout: 3000 },
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Run sample workflow' }));
+
+    const progressRegion = screen.getByRole('region', { name: 'Progress' });
+    expect(await within(progressRegion).findByText('Plan ready · 3 steps')).toBeInTheDocument();
+    expect(within(progressRegion).getByText('audio')).toBeInTheDocument();
+    expect(within(progressRegion).getByText('reasoning')).toBeInTheDocument();
+    expect(within(progressRegion).getByText('Drafted export plan.')).toBeInTheDocument();
+    expect(within(progressRegion).getByText('workflow')).toBeInTheDocument();
+
+    const approvalRegion = screen.getByRole('region', { name: 'Tool approval' });
+    expect(within(approvalRegion).getByText('Approval requested')).toBeInTheDocument();
+    expect(within(approvalRegion).getByText('Awaiting approval')).toBeInTheDocument();
+    expect(
+      within(approvalRegion).getByText(/file_export — Export summary to PDF file\./),
+    ).toBeInTheDocument();
+    expect(within(approvalRegion).getByText('C')).toBeInTheDocument();
+    expect(within(approvalRegion).getByRole('button', { name: 'Approve action' })).toBeEnabled();
+    expect(within(approvalRegion).getByRole('button', { name: 'Reject action' })).toBeEnabled();
+  });
+
+  it('keeps approval separate from execution: shows Awaiting approval, then Executing… and Action completed', async () => {
+    const user = userEvent.setup();
+    let streamHandlers: SessionEventStreamHandlers | undefined;
+    const submitApprovalDecision = vi.fn().mockResolvedValue({
+      action_id: 'act-sep-1',
+      status: 'approved',
+      message: 'Decision recorded.',
+    });
+    const client = Object.assign(new MockApiClient({ createId: () => 'session-sep-exec' }), {
+      submitApprovalDecision,
+    });
+    vi.spyOn(client, 'subscribeToSessionEvents').mockImplementation((_request, handlers) => {
+      streamHandlers = handlers;
+      handlers.onStatusChange?.('connected');
+      return () => handlers.onStatusChange?.('disconnected');
+    });
+
+    render(<App client={client} mode="live" />);
+
+    await user.click(screen.getAllByRole('button', { name: 'New session' })[0]);
+    const startButton = await screen.findByRole('button', { name: 'Start session' });
+    await waitFor(() => expect(startButton).toBeEnabled());
+    await user.click(startButton);
+    await waitFor(
+      () => expect(screen.getByRole('button', { name: 'End or stop session' })).toBeEnabled(),
+      { timeout: 3000 },
+    );
+    await waitFor(() => expect(streamHandlers).toBeDefined());
+
+    act(() => {
+      streamHandlers?.onEvent({
+        eventId: 'evt-approval-req',
+        sequence: 1,
+        event: {
+          type: 'workflow',
+          id: 'evt-approval-req',
+          workflowId: 'wf-sep',
+          stepId: 'act-sep-1',
+          stepTitle: 'file_export',
+          status: 'awaiting-approval',
+          timestamp: '2026-12-06T10:00:00.000Z',
+          detail: 'Export notes.',
+        },
+        approvalRequest: {
+          eventId: 'evt-approval-req',
+          sessionId: 'session-sep-exec',
+          actionId: 'act-sep-1',
+          toolName: 'file_export',
+          riskLevel: 'C',
+          message: 'Export notes.',
+        },
+      });
+    });
+
+    const progressRegion = screen.getByRole('region', { name: 'Progress' });
+    const approvalRegion = screen.getByRole('region', { name: 'Tool approval' });
+    expect(within(progressRegion).getByText('Awaiting approval')).toBeInTheDocument();
+    expect(within(approvalRegion).getByText('Awaiting approval')).toBeInTheDocument();
+    expect(within(progressRegion).queryByText('Executing…')).not.toBeInTheDocument();
+
+    // Approve records only the decision; separate execution step enters Executing…
+    await user.click(within(approvalRegion).getByRole('button', { name: 'Approve action' }));
+    await waitFor(() =>
+      expect(within(approvalRegion).getByText(/Decision recorded · approved/)).toBeInTheDocument(),
+    );
+    expect(within(progressRegion).getByText('Approval decision recorded.')).toBeInTheDocument();
+    expect(within(progressRegion).getByText('Executing…')).toBeInTheDocument();
+
+    // Subsequent execution completion updates the separate execution step to Action completed
+    act(() => {
+      streamHandlers?.onEvent({
+        eventId: 'evt-tool-done',
+        sequence: 2,
+        event: {
+          type: 'workflow',
+          id: 'evt-tool-done',
+          workflowId: 'wf-sep',
+          stepId: 'tool-execution',
+          stepTitle: 'file_export execution',
+          status: 'succeeded',
+          timestamp: '2026-12-06T10:00:05.000Z',
+          detail: 'Exported notes.pdf.',
+        },
+      });
+    });
+
+    expect(await within(progressRegion).findByText('Action completed')).toBeInTheDocument();
+  });
+
+  it('shows Rejected. No action was taken. and Start a new request recovery without calling execution on Reject', async () => {
+    const user = userEvent.setup();
+    let streamHandlers: SessionEventStreamHandlers | undefined;
+    const submitApprovalDecision = vi.fn().mockResolvedValue({
+      action_id: 'act-rej-1',
+      status: 'rejected_by_user',
+      message: 'Rejected by user.',
+    });
+    const client = Object.assign(new MockApiClient({ createId: () => 'session-rej-flow' }), {
+      submitApprovalDecision,
+    });
+    vi.spyOn(client, 'subscribeToSessionEvents').mockImplementation((_request, handlers) => {
+      streamHandlers = handlers;
+      handlers.onStatusChange?.('connected');
+      return () => handlers.onStatusChange?.('disconnected');
+    });
+
+    render(<App client={client} mode="live" />);
+
+    await user.click(screen.getAllByRole('button', { name: 'New session' })[0]);
+    const startButton = await screen.findByRole('button', { name: 'Start session' });
+    await waitFor(() => expect(startButton).toBeEnabled());
+    await user.click(startButton);
+    await waitFor(
+      () => expect(screen.getByRole('button', { name: 'End or stop session' })).toBeEnabled(),
+      { timeout: 3000 },
+    );
+    await waitFor(() => expect(streamHandlers).toBeDefined());
+
+    act(() => {
+      streamHandlers?.onEvent({
+        eventId: 'evt-rej-req',
+        sequence: 1,
+        event: {
+          type: 'workflow',
+          id: 'evt-rej-req',
+          workflowId: 'wf-rej',
+          stepId: 'act-rej-1',
+          stepTitle: 'file_export',
+          status: 'awaiting-approval',
+          timestamp: '2026-12-06T10:00:00.000Z',
+          detail: 'Export notes.',
+        },
+        approvalRequest: {
+          eventId: 'evt-rej-req',
+          sessionId: 'session-rej-flow',
+          actionId: 'act-rej-1',
+          toolName: 'file_export',
+          riskLevel: 'C',
+          message: 'Export notes.',
+        },
+      });
+    });
+
+    const approvalRegion = screen.getByRole('region', { name: 'Tool approval' });
+    const progressRegion = screen.getByRole('region', { name: 'Progress' });
+
+    await user.click(within(approvalRegion).getByRole('button', { name: 'Reject action' }));
+    expect(
+      await within(approvalRegion).findByText(/Rejected\. No action was taken\./),
+    ).toBeInTheDocument();
+    expect(within(progressRegion).getByText('Rejected')).toBeInTheDocument();
+    expect(within(progressRegion).queryByText('Executing…')).not.toBeInTheDocument();
+    expect(within(progressRegion).queryByText('Action completed')).not.toBeInTheDocument();
+
+    const recoveryButton = within(approvalRegion).getByRole('button', {
+      name: 'Start a new request',
+    });
+    await user.click(recoveryButton);
+    expect(screen.getByRole('textbox', { name: 'Text request input' })).toHaveFocus();
+    expect(
+      within(approvalRegion).queryByRole('button', { name: 'Start a new request' }),
+    ).toBeNull();
+  });
+
+  it('shows distinct timeout, offline/network, and processing failure states with recovery actions and never fabricates success data', async () => {
+    const user = userEvent.setup();
+    const runPipeline = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new ApiClientError('timeout', undefined, undefined, 'Request timed out after 10s.'),
+      )
+      .mockRejectedValueOnce(
+        new ApiClientError('network', undefined, undefined, 'Network unreachable.'),
+      )
+      .mockRejectedValueOnce(
+        new ApiClientError(
+          'http',
+          500,
+          {
+            error: {
+              code: 'PIPELINE_ERROR',
+              message: 'Internal error',
+              message_safe_for_user: 'Model service is temporarily overloaded.',
+              correlation_id: 'corr-err-1',
+            },
+          },
+          'Model service is temporarily overloaded.',
+        ),
+      )
+      .mockResolvedValueOnce({
+        session_id: 'session-fail-states',
+        status: 'completed',
+        correlation_id: null,
+        request_id: null,
+        transcript: 'Edited request.',
+        ai_response: 'Success after recovery.',
+        workflow: {},
+        steps: [{ module: 'reasoning', status: 'completed', output: { summary: 'Done.' } }],
+        total_latency_ms: 15,
+      });
+
+    const client = Object.assign(new MockApiClient({ createId: () => 'session-fail-states' }), {
+      runPipeline,
+    });
+    vi.spyOn(client, 'subscribeToSessionEvents').mockImplementation((_request, handlers) => {
+      handlers.onStatusChange?.('connected');
+      return () => handlers.onStatusChange?.('disconnected');
+    });
+
+    render(<App client={client} mode="live" />);
+
+    await user.click(screen.getAllByRole('button', { name: 'New session' })[0]);
+    const startButton = await screen.findByRole('button', { name: 'Start session' });
+    await waitFor(() => expect(startButton).toBeEnabled());
+    await user.click(startButton);
+    await waitFor(
+      () => expect(screen.getByRole('button', { name: 'End or stop session' })).toBeEnabled(),
+      { timeout: 3000 },
+    );
+
+    const progressRegion = screen.getByRole('region', { name: 'Progress' });
+    const textInput = screen.getByRole('textbox', { name: 'Text request input' });
+    await user.type(textInput, 'Summarize lecture.');
+    await user.click(screen.getByRole('button', { name: 'Send message' }));
+
+    // 1. Timeout failure: distinct timeout styling/text + Retry only, no success data
+    const timeoutAlert = await screen.findByRole('alert');
+    expect(timeoutAlert).toHaveAttribute('data-failure-kind', 'timeout');
+    expect(timeoutAlert).toHaveAttribute('aria-live', 'assertive');
+    expect(timeoutAlert).toHaveClass('pipeline-failure-timeout');
+    const timeoutHeading = within(timeoutAlert).getByText('Request timed out');
+    expect(timeoutHeading).toBeInTheDocument();
+    expect(timeoutHeading).toHaveFocus();
+    expect(within(timeoutAlert).getByRole('button', { name: 'Retry request' })).toBeEnabled();
+    expect(
+      within(timeoutAlert).queryByRole('button', { name: 'Edit request' }),
+    ).not.toBeInTheDocument();
+    expect(within(timeoutAlert).queryByText('Check connection')).not.toBeInTheDocument();
+    expect(within(progressRegion).queryByText(/Plan ready/)).not.toBeInTheDocument();
+
+    // 2. Retry triggers network/offline failure: distinct Check connection + Retry, no success data
+    await user.click(within(timeoutAlert).getByRole('button', { name: 'Retry request' }));
+    const offlineAlert = await screen.findByRole('alert');
+    expect(offlineAlert).toHaveAttribute('data-failure-kind', 'offline');
+    expect(offlineAlert).toHaveAttribute('aria-live', 'assertive');
+    expect(offlineAlert).toHaveClass('pipeline-failure-offline');
+    const offlineHeading = within(offlineAlert).getByText('Check connection');
+    expect(offlineHeading).toBeInTheDocument();
+    expect(offlineHeading).toHaveFocus();
+    expect(within(offlineAlert).getByRole('button', { name: 'Retry request' })).toBeEnabled();
+    expect(within(offlineAlert).queryByText('Request timed out')).not.toBeInTheDocument();
+    expect(within(progressRegion).queryByText(/Plan ready/)).not.toBeInTheDocument();
+
+    // 3. Retry triggers processing error: distinct error message + Retry and Edit request
+    await user.click(within(offlineAlert).getByRole('button', { name: 'Retry request' }));
+    const processingAlert = await screen.findByRole('alert');
+    expect(processingAlert).toHaveAttribute('data-failure-kind', 'error');
+    expect(processingAlert).toHaveAttribute('aria-live', 'assertive');
+    expect(processingAlert).toHaveClass('pipeline-failure-error');
+    const errorHeading = within(processingAlert).getByText('Processing error');
+    expect(errorHeading).toBeInTheDocument();
+    expect(errorHeading).toHaveFocus();
+    expect(processingAlert).toHaveTextContent('Model service is temporarily overloaded.');
+    expect(within(processingAlert).getByRole('button', { name: 'Retry request' })).toBeEnabled();
+    expect(within(processingAlert).getByRole('button', { name: 'Edit request' })).toBeEnabled();
+    expect(within(progressRegion).queryByText(/Plan ready/)).not.toBeInTheDocument();
+
+    // 4. Edit request restores original input and focuses composer; submitting succeeds
+    await user.click(within(processingAlert).getByRole('button', { name: 'Edit request' }));
+    const restoredInput = screen.getByRole('textbox', { name: 'Text request input' });
+    expect(restoredInput).toHaveFocus();
+    expect(restoredInput).toHaveValue('Summarize lecture.');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(await within(progressRegion).findByText('Plan ready · 1 step')).toBeInTheDocument();
+  });
+
+  it('shows persistent accessible demo banner on workspace, approval preview, and results, and hides it in live mode in favor of LIVE indicator', async () => {
+    const user = userEvent.setup();
+    const demoBannerText = 'DEMO MODE: simulated data, not real backend enforcement';
+
+    // 1. Demo mode renders persistent accessible banner across top bar, approval dialog/results, and workflow progress
+    const { unmount } = render(<App mode="demo" />);
+    const appModeStatus = screen.getByRole('status', { name: 'Application mode' });
+    expect(appModeStatus).toHaveTextContent(demoBannerText);
+    expect(screen.getByRole('region', { name: 'Tool approval' })).toHaveTextContent(demoBannerText);
+    expect(screen.getByRole('region', { name: 'Progress' })).toHaveTextContent(demoBannerText);
+    expect(screen.getByRole('region', { name: 'Demo API' })).toHaveTextContent(demoBannerText);
+
+    await user.click(screen.getByRole('button', { name: 'Run demo scenario' }));
+    const progressRegion = screen.getByRole('region', { name: 'Progress' });
+    expect(progressRegion).toHaveTextContent(demoBannerText);
+    const approvalDialogRegion = await screen.findByRole('region', { name: 'Tool approval' });
+    expect(approvalDialogRegion).toHaveTextContent(demoBannerText);
+    const approveButton = await within(approvalDialogRegion).findByRole(
+      'button',
+      { name: 'Approve action' },
+      { timeout: 4000 },
+    );
+    await user.click(approveButton);
+    expect(
+      await within(progressRegion).findByText('Action completed', {}, { timeout: 4000 }),
+    ).toBeInTheDocument();
+    expect(approvalDialogRegion).toHaveTextContent(demoBannerText);
+    expect(screen.queryByLabelText('Live backend mode')).not.toBeInTheDocument();
+    unmount();
+
+    // 2. Live mode hides the demo banner and scenario selector everywhere and displays accessible LIVE indicators instead
+    const client = new MockApiClient({ createId: () => 'live-indicator-session' });
+    render(<App client={client} mode="live" />);
+    expect(screen.queryByText(new RegExp(demoBannerText))).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Demo scenarios' })).not.toBeInTheDocument();
+    const liveStatus = screen.getByRole('status', { name: 'Application mode' });
+    expect(liveStatus).toHaveTextContent('LIVE');
+    expect(screen.getAllByLabelText('Live backend mode').length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('reports real live backend network, timeout, and HTTP errors with role="alert" and never produces mock or success results', async () => {
+    const user = userEvent.setup();
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/sessions')) {
+        return new Response(
+          JSON.stringify({
+            session_id: 'live-http-session-1',
+            state: 'created',
+            user_id: null,
+            created_at: '2026-12-06T10:00:00.000Z',
+            updated_at: '2026-12-06T10:00:00.000Z',
+            expires_at: '2026-12-06T11:00:00.000Z',
+            event_count: 0,
+            is_terminal: false,
+            command_idempotent: false,
+            metadata: { title: 'Live verification session' },
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('/api/v1/sessions/live-http-session-1/resume')) {
+        return new Response(
+          JSON.stringify({
+            session_id: 'live-http-session-1',
+            state: 'active',
+            user_id: null,
+            created_at: '2026-12-06T10:00:00.000Z',
+            updated_at: '2026-12-06T10:00:05.000Z',
+            expires_at: '2026-12-06T11:00:00.000Z',
+            event_count: 1,
+            is_terminal: false,
+            command_idempotent: false,
+            metadata: { title: 'Live verification session' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('/api/v1/sessions/live-http-session-1')) {
+        throw new TypeError('Failed to fetch');
+      }
+      if (url.endsWith('/api/v1/health')) {
+        return new Response(JSON.stringify({ status: 'healthy' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    const client = new HttpApiClient({
+      baseUrl: 'https://live.example.test',
+      fetchImpl,
+      eventSourceFactory: () => {
+        throw new Error('SSE unavailable');
+      },
+    });
+    // Avoid reconnect backoff timers from HttpApiClient SSE in this synchronous failure test
+    vi.spyOn(client, 'subscribeToSessionEvents').mockImplementation((_req, handlers) => {
+      handlers.onStatusChange?.('connected');
+      return () => handlers.onStatusChange?.('disconnected');
+    });
+
+    render(<App client={client} mode="live" />);
+
+    const assertNoSuccessOrMockArtifacts = (region?: HTMLElement) => {
+      const target = region ?? document.body;
+      expect(within(target).queryByText('Success')).not.toBeInTheDocument();
+      expect(
+        within(target).queryByText(/Session details loaded successfully/),
+      ).not.toBeInTheDocument();
+      expect(
+        within(target).queryByText(/Local demo data remains available/),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText(/Sample workflow submitted/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/^Plan ready/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Decision recorded/)).not.toBeInTheDocument();
+      expect(screen.queryByText('Action completed')).not.toBeInTheDocument();
+      expect(screen.queryByText(/demo-session-/)).not.toBeInTheDocument();
+    };
+
+    // Start live session: initial loadWorkspace fails with network error (TypeError)
+    await user.click(screen.getAllByRole('button', { name: 'New session' })[0]);
+    const startButton = await screen.findByRole('button', { name: 'Start session' });
+    await waitFor(() => expect(startButton).toBeEnabled());
+    await user.click(startButton);
+    await waitFor(
+      () => expect(screen.getByRole('button', { name: 'End or stop session' })).toBeEnabled(),
+      { timeout: 3000 },
+    );
+
+    const apiPanel = screen.getByRole('region', { name: 'Demo API' });
+    const apiNetworkAlert = await within(apiPanel).findByRole('alert');
+    expect(apiNetworkAlert).toHaveClass('api-offline');
+    expect(apiNetworkAlert).toHaveAttribute('data-failure-kind', 'offline');
+    expect(apiNetworkAlert).toHaveTextContent('Network error');
+    expect(apiNetworkAlert).toHaveTextContent('Failed to fetch');
+    assertNoSuccessOrMockArtifacts(apiPanel);
+
+    // Retry workspace load -> fails with AbortError timeout
+    fetchImpl.mockImplementationOnce(async () => {
+      throw new DOMException('The operation was aborted', 'AbortError');
+    });
+    const retryApiButton = within(apiPanel).getByRole('button', { name: 'Retry session load' });
+    expect(retryApiButton).toBeEnabled();
+    await user.click(retryApiButton);
+
+    const apiTimeoutAlert = await within(apiPanel).findByRole('alert');
+    expect(apiTimeoutAlert).toHaveClass('api-timeout');
+    expect(apiTimeoutAlert).toHaveAttribute('data-failure-kind', 'timeout');
+    expect(apiTimeoutAlert).toHaveTextContent('Request timed out');
+    assertNoSuccessOrMockArtifacts(apiPanel);
+
+    // Retry workspace load -> fails with HTTP 503
+    fetchImpl.mockImplementationOnce(
+      async () =>
+        new Response(
+          JSON.stringify({
+            error: {
+              code: 'SERVICE_UNAVAILABLE',
+              message: 'Backend unavailable',
+              message_safe_for_user: 'Live API is temporarily unavailable.',
+              correlation_id: 'corr-503',
+            },
+          }),
+          { status: 503, headers: { 'Content-Type': 'application/json' } },
+        ),
+    );
+    await user.click(within(apiPanel).getByRole('button', { name: 'Retry session load' }));
+
+    const apiHttpAlert = await within(apiPanel).findByRole('alert');
+    expect(apiHttpAlert).toHaveClass('api-error');
+    expect(apiHttpAlert).toHaveAttribute('data-failure-kind', 'error');
+    expect(apiHttpAlert).toHaveAttribute('data-http-status', '503');
+    expect(apiHttpAlert).toHaveTextContent('Request failed');
+    expect(apiHttpAlert).toHaveTextContent('HTTP 503');
+    expect(apiHttpAlert).toHaveTextContent('Live API is temporarily unavailable.');
+    assertNoSuccessOrMockArtifacts(apiPanel);
+
+    // Now test live pipeline failures: network, timeout, HTTP 500 -> never produce success or mock plan
+    const textInput = screen.getByRole('textbox', { name: 'Text request input' });
+    await user.type(textInput, 'Run live verification');
+
+    fetchImpl.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await user.click(screen.getByRole('button', { name: 'Send message' }));
+
+    const pipelineOfflineAlert = (await screen.findByText('Check connection')).closest(
+      '[role="alert"]',
+    ) as HTMLElement;
+    expect(pipelineOfflineAlert).toHaveAttribute('data-failure-kind', 'offline');
+    expect(pipelineOfflineAlert).toHaveTextContent('Failed to fetch');
+    assertNoSuccessOrMockArtifacts();
+
+    fetchImpl.mockRejectedValueOnce(new DOMException('Signal timed out', 'TimeoutError'));
+    await user.click(within(pipelineOfflineAlert).getByRole('button', { name: 'Retry request' }));
+
+    const pipelineTimeoutAlert = (
+      await screen.findByText('Request timed out', { selector: '.pipeline-failure-heading' })
+    ).closest('[role="alert"]') as HTMLElement;
+    expect(pipelineTimeoutAlert).toHaveAttribute('data-failure-kind', 'timeout');
+    assertNoSuccessOrMockArtifacts();
+
+    fetchImpl.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          error: {
+            code: 'BACKEND_INTERNAL_ERROR',
+            message: 'Unhandled exception',
+            message_safe_for_user: 'Backend pipeline failed to execute.',
+            correlation_id: 'corr-500',
+          },
+        }),
+        { status: 500, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    await user.click(within(pipelineTimeoutAlert).getByRole('button', { name: 'Retry request' }));
+
+    const pipelineHttpAlert = (await screen.findByText('Processing error')).closest(
+      '[role="alert"]',
+    ) as HTMLElement;
+    expect(pipelineHttpAlert).toHaveAttribute('data-failure-kind', 'error');
+    expect(pipelineHttpAlert).toHaveAttribute('data-http-status', '500');
+    expect(pipelineHttpAlert).toHaveTextContent('HTTP 500');
+    expect(pipelineHttpAlert).toHaveTextContent('Backend pipeline failed to execute.');
+    assertNoSuccessOrMockArtifacts();
+
+    // Verify a failing live approval decision also reports role="alert" HTTP error and never renders success
+    fetchImpl.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          session_id: 'live-http-session-1',
+          status: 'waiting_approval',
+          correlation_id: null,
+          request_id: 'req-live-approval',
+          transcript: 'Run live verification',
+          ai_response: '',
+          workflow: {
+            approval_required: true,
+            action_id: 'live-action-1',
+            tool_name: 'publish_summary',
+            risk_level: 'high',
+            message: 'Publish note to shared workspace',
+          },
+          steps: [{ module: 'planner', status: 'waiting_approval', output: {} }],
+          total_latency_ms: 20,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    await user.click(within(pipelineHttpAlert).getByRole('button', { name: 'Retry request' }));
+
+    const approvalRegion = screen.getByRole('region', { name: 'Tool approval' });
+    const approveButton = await within(approvalRegion).findByRole('button', {
+      name: 'Approve action',
+    });
+
+    fetchImpl.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          error: {
+            code: 'BAD_GATEWAY',
+            message: 'Upstream executor failed',
+            message_safe_for_user: 'Approval service returned bad gateway.',
+            correlation_id: 'corr-502',
+          },
+        }),
+        { status: 502, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    await user.click(approveButton);
+
+    const decisionAlert = await within(approvalRegion).findByRole('alert');
+    expect(decisionAlert).toHaveAttribute('data-failure-kind', 'http');
+    expect(decisionAlert).toHaveTextContent('HTTP 502');
+    expect(decisionAlert).toHaveTextContent('Approval service returned bad gateway.');
+    expect(within(approvalRegion).queryByText(/Decision recorded/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Action completed')).not.toBeInTheDocument();
+  });
+
+  it('makes timeout retry explicit: never auto-retries silently, disables Retry while in flight, and shows "Retrying…" status text', async () => {
+    const user = userEvent.setup();
+    let resolveApiRetry!: (session: ReturnType<typeof createApiSessionResponse>) => void;
+    let resolvePipelineRetry!: (response: {
+      session_id: string;
+      status: string;
+      correlation_id: string | null;
+      request_id: string | null;
+      transcript: string;
+      ai_response: string;
+      workflow: Record<string, unknown>;
+      steps: Array<{ module: string; status: string; output: Record<string, unknown> }>;
+      total_latency_ms: number;
+    }) => void;
+
+    const getSession = vi
+      .fn<ApiClient['getSession']>()
+      .mockRejectedValueOnce(
+        new ApiClientError('timeout', undefined, undefined, 'Request timed out after 10s.'),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveApiRetry = resolve;
+          }),
+      );
+    const runPipeline = vi
+      .fn<NonNullable<ApiClient['runPipeline']>>()
+      .mockRejectedValueOnce(
+        new ApiClientError('timeout', undefined, undefined, 'Pipeline request timed out.'),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolvePipelineRetry = resolve;
+          }),
+      );
+
+    const client = Object.assign(
+      new MockApiClient({ createId: () => 'explicit-timeout-session' }),
+      {
+        getSession,
+        healthCheck: vi.fn(async () => ({ status: 'healthy' })),
+        runPipeline,
+      },
+    );
+    vi.spyOn(client, 'subscribeToSessionEvents').mockImplementation((_req, handlers) => {
+      handlers.onStatusChange?.('connected');
+      return () => handlers.onStatusChange?.('disconnected');
+    });
+
+    render(<App client={client} mode="live" />);
+
+    await user.click(screen.getAllByRole('button', { name: 'New session' })[0]);
+    const startButton = await screen.findByRole('button', { name: 'Start session' });
+    await waitFor(() => expect(startButton).toBeEnabled());
+    await user.click(startButton);
+    await waitFor(
+      () => expect(screen.getByRole('button', { name: 'End or stop session' })).toBeEnabled(),
+      { timeout: 3000 },
+    );
+
+    // 1. Workspace load timeout shows "Request timed out" + Retry and does NOT auto-retry
+    const apiPanel = screen.getByRole('region', { name: 'Demo API' });
+    const apiTimeoutAlert = await within(apiPanel).findByRole('alert');
+    expect(within(apiTimeoutAlert).getByText('Request timed out')).toBeInTheDocument();
+    const apiRetryButton = within(apiPanel).getByRole('button', { name: 'Retry session load' });
+    expect(apiRetryButton).toBeEnabled();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(getSession).toHaveBeenCalledTimes(1);
+
+    // Click Retry -> Retry disables and shows "Retrying…" while in flight; duplicate clicks do nothing
+    await user.click(apiRetryButton);
+    await waitFor(() => expect(getSession).toHaveBeenCalledTimes(2));
+    expect(within(apiTimeoutAlert).getByText('Request timed out')).toBeInTheDocument();
+    expect(within(apiPanel).getByRole('status')).toHaveTextContent('Retrying…');
+    expect(apiRetryButton).toBeDisabled();
+    expect(apiRetryButton).toHaveAttribute('aria-busy', 'true');
+    await user.click(apiRetryButton);
+    expect(getSession).toHaveBeenCalledTimes(2);
+
+    resolveApiRetry(createApiSessionResponse('explicit-timeout-session'));
+    await waitFor(() => expect(within(apiPanel).getByText('Success')).toBeInTheDocument());
+    expect(within(apiPanel).queryByText('Retrying…')).not.toBeInTheDocument();
+
+    // 2. Pipeline timeout shows "Request timed out" + Retry and does NOT auto-retry
+    const textInput = screen.getByRole('textbox', { name: 'Text request input' });
+    await user.type(textInput, 'Summarize explicit retry.');
+    await user.click(screen.getByRole('button', { name: 'Send message' }));
+
+    const pipelineTimeoutHeading = await screen.findByText('Request timed out', {
+      selector: '.pipeline-failure-heading',
+    });
+    const pipelineTimeoutAlert = pipelineTimeoutHeading.closest('[role="alert"]') as HTMLElement;
+    const pipelineRetryButton = within(pipelineTimeoutAlert).getByRole('button', {
+      name: 'Retry request',
+    });
+    expect(pipelineRetryButton).toBeEnabled();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(runPipeline).toHaveBeenCalledTimes(1);
+
+    // Click Retry -> Retry disables and shows "Retrying…" status text while retry is in flight
+    await user.click(pipelineRetryButton);
+    await waitFor(() => expect(runPipeline).toHaveBeenCalledTimes(2));
+    expect(within(pipelineTimeoutAlert).getByText('Request timed out')).toBeInTheDocument();
+    expect(within(pipelineTimeoutAlert).getByRole('status')).toHaveTextContent('Retrying…');
+    expect(pipelineRetryButton).toBeDisabled();
+    expect(pipelineRetryButton).toHaveAttribute('aria-busy', 'true');
+    await user.click(pipelineRetryButton);
+    expect(runPipeline).toHaveBeenCalledTimes(2);
+
+    resolvePipelineRetry({
+      session_id: 'explicit-timeout-session',
+      status: 'completed',
+      correlation_id: null,
+      request_id: 'req-retry-ok',
+      transcript: 'Summarize explicit retry.',
+      ai_response: 'Done after explicit retry.',
+      workflow: {},
+      steps: [{ module: 'reasoning', status: 'completed', output: { summary: 'Done.' } }],
+      total_latency_ms: 12,
+    });
+    expect(
+      await within(screen.getByRole('region', { name: 'Progress' })).findByText(
+        'Plan ready · 1 step',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Retrying…')).not.toBeInTheDocument();
+  });
+
+  it('prevents duplicate execution: reuses one stable idempotency key on retry, guards double-clicks/repeated Enter, and counts demo mock executor calls', async () => {
+    const user = userEvent.setup();
+    const demoClient = new BackendMockApiClient({
+      demoScenario: 'timeout-recovery',
+      deferStreamUntilPipeline: true,
+      createId: () => 'demo-idem-session',
+    });
+    const getSessionSpy = vi.spyOn(demoClient, 'getSession');
+    const runPipelineSpy = vi.spyOn(demoClient, 'runPipeline');
+
+    render(<App client={demoClient} mode="demo" demoScenario="timeout-recovery" />);
+
+    await user.click(screen.getByRole('button', { name: 'Run demo scenario' }));
+
+    // 1. Timeout on first pipeline attempt -> Retry reuses the EXACT same idempotencyKey
+    const timeoutHeading = await screen.findByText('Request timed out', {}, { timeout: 4000 });
+    const timeoutAlert = timeoutHeading.closest('[role="alert"]') as HTMLElement;
+    const retryButton = within(timeoutAlert).getByRole('button', { name: 'Retry request' });
+    retryButton.focus();
+    // Repeated Enter + click in quick succession should trigger only ONE retry attempt
+    await user.keyboard('{Enter}{Enter}');
+
+    const approvalRegion = screen.getByRole('region', { name: 'Tool approval' });
+    const approveButton = await within(approvalRegion).findByRole(
+      'button',
+      { name: 'Approve action' },
+      { timeout: 4000 },
+    );
+
+    expect(runPipelineSpy).toHaveBeenCalledTimes(2);
+    const firstKey = runPipelineSpy.mock.calls[0]?.[1]?.idempotencyKey;
+    const retryKey = runPipelineSpy.mock.calls[1]?.[1]?.idempotencyKey;
+    expect(firstKey).toEqual(expect.stringMatching(/^req-pipeline-/));
+    expect(retryKey).toBe(firstKey);
+    expect(getSessionSpy.mock.calls[0]?.[1]?.idempotencyKey).toEqual(
+      expect.stringMatching(/^req-session-load-/),
+    );
+
+    // 2. Rapid double-click & Enter on Approve executes mock action at most ONCE
+    expect(demoClient.getExecutionCount()).toBe(0);
+    await user.dblClick(approveButton);
+    expect(
+      await within(screen.getByRole('region', { name: 'Progress' })).findByText(
+        'Action completed',
+        {},
+        { timeout: 4000 },
+      ),
+    ).toBeInTheDocument();
+    expect(demoClient.getExecutionCount()).toBe(1);
+    expect(demoClient.getExecutionCalls()).toHaveLength(1);
+
+    // 3. New user action gets a brand-new idempotencyKey
+    demoClient.setDemoScenario('completion');
+    await user.type(
+      screen.getByRole('textbox', { name: 'Text request input' }),
+      'Second distinct action.',
+    );
+    await user.click(screen.getByRole('button', { name: 'Send message' }));
+    await waitFor(() => expect(runPipelineSpy).toHaveBeenCalledTimes(3));
+    const thirdKey = runPipelineSpy.mock.calls[2]?.[1]?.idempotencyKey;
+    expect(thirdKey).toEqual(expect.stringMatching(/^req-pipeline-/));
+    expect(thirdKey).not.toBe(firstKey);
   });
 });

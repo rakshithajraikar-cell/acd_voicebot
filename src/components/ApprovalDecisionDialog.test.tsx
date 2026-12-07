@@ -58,16 +58,21 @@ describe('ApprovalDecisionDialog', () => {
     await user.click(screen.getByRole('button', { name: 'Reject action' }));
 
     await waitFor(() => {
-      expect(submitApprovalDecision).toHaveBeenCalledWith({
-        session_id: request.sessionId,
-        action_id: request.actionId,
-        approved: false,
-      });
+      expect(submitApprovalDecision).toHaveBeenCalledWith(
+        {
+          session_id: request.sessionId,
+          action_id: request.actionId,
+          approved: false,
+        },
+        expect.objectContaining({ idempotencyKey: expect.any(String) }),
+      );
     });
+    expect(await screen.findByText(/Rejected\. No action was taken\./)).toBeInTheDocument();
     expect(await screen.findByText('The request was rejected.')).toBeInTheDocument();
     expect(
       screen.getByText('Execution and final workflow state remain unverified.'),
     ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Start a new request' })).toBeEnabled();
     expect(
       screen
         .getAllByRole('status')
@@ -93,11 +98,14 @@ describe('ApprovalDecisionDialog', () => {
     await user.click(screen.getByRole('button', { name: 'Review Draft agenda request' }));
     await user.click(screen.getByRole('button', { name: 'Approve action' }));
 
-    expect(submitApprovalDecision).toHaveBeenCalledWith({
-      session_id: request.sessionId,
-      action_id: request.actionId,
-      approved: true,
-    });
+    expect(submitApprovalDecision).toHaveBeenCalledWith(
+      {
+        session_id: request.sessionId,
+        action_id: request.actionId,
+        approved: true,
+      },
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    );
     expect(
       screen
         .getAllByRole('status')
@@ -222,5 +230,82 @@ describe('ApprovalDecisionDialog', () => {
       'The backend response did not match this approval request.',
     );
     expect(screen.queryByText('The request was rejected.')).not.toBeInTheDocument();
+  });
+
+  it('shows Approval requested with Awaiting approval until decision exists, and records decision separately from execution', async () => {
+    const user = userEvent.setup();
+    const approvedDecisionOnly: ApprovalDecisionResponse = {
+      action_id: request.actionId,
+      status: 'approved',
+      message: 'Approval recorded.',
+    };
+    const submitApprovalDecision = vi.fn().mockResolvedValue(approvedDecisionOnly);
+    const onDecisionRecorded = vi.fn();
+    render(
+      <ApprovalDecisionDialog
+        request={request}
+        client={{ submitApprovalDecision }}
+        onDecisionRecorded={onDecisionRecorded}
+      />,
+    );
+
+    expect(screen.getByText('Approval requested')).toBeInTheDocument();
+    expect(screen.getByText('Awaiting approval')).toBeInTheDocument();
+    expect(
+      screen.getByText(/Draft agenda — Create a draft agenda for review\./),
+    ).toBeInTheDocument();
+    expect(screen.getByText('medium')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Approve action' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Reject action' })).toBeEnabled();
+
+    await user.click(screen.getByRole('button', { name: 'Approve action' }));
+    await waitFor(() =>
+      expect(onDecisionRecorded).toHaveBeenCalledWith({
+        request,
+        approved: true,
+        response: approvedDecisionOnly,
+      }),
+    );
+    const decisionHeading = screen.getByText(/Decision recorded · approved/);
+    expect(decisionHeading).toBeInTheDocument();
+    expect(decisionHeading).toHaveFocus();
+    expect(screen.queryByText('Awaiting approval')).not.toBeInTheDocument();
+  });
+
+  it('guards double-clicks and repeated Enter presses on Approve with a single idempotent submission', async () => {
+    const user = userEvent.setup();
+    let resolveDecision!: (value: ApprovalDecisionResponse) => void;
+    const submitApprovalDecision = vi.fn(
+      () =>
+        new Promise<ApprovalDecisionResponse>((resolve) => {
+          resolveDecision = resolve;
+        }),
+    );
+
+    render(<ApprovalDecisionDialog request={request} client={{ submitApprovalDecision }} />);
+
+    const approveButton = screen.getByRole('button', { name: 'Approve action' });
+    approveButton.focus();
+    await user.keyboard('{Enter}{Enter}{Enter}');
+
+    expect(submitApprovalDecision).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Approve action' })).not.toBeInTheDocument(),
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Review Draft agenda request' }));
+    expect(screen.queryByRole('button', { name: 'Approve action' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reject action' })).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveDecision({
+        action_id: request.actionId,
+        status: 'approved_and_executed',
+        message: 'Executed once.',
+      });
+    });
+
+    expect(await screen.findByText('Executed once.')).toBeInTheDocument();
+    expect(submitApprovalDecision).toHaveBeenCalledTimes(1);
   });
 });

@@ -43,13 +43,76 @@ export function upsertTranscriptEvent(
   return updatedEvents;
 }
 
+const activeWorkflowStatuses: readonly WorkflowStepStatus[] = [
+  'running',
+  'awaiting-approval',
+  'listening',
+  'typing',
+  'transcript_received',
+  'processing',
+  'plan_ready',
+  'approval_requested',
+];
+
+const terminalWorkflowStatuses: readonly WorkflowStepStatus[] = [
+  'succeeded',
+  'failed',
+  'completed',
+  'rejected',
+];
+
 const workflowTransitions: Record<WorkflowStepStatus, readonly WorkflowStepStatus[]> = {
-  pending: ['running', 'succeeded', 'failed', 'awaiting-approval'],
-  running: ['succeeded', 'failed', 'awaiting-approval'],
+  pending: [...activeWorkflowStatuses, ...terminalWorkflowStatuses],
+  listening: [
+    'transcript_received',
+    'processing',
+    'plan_ready',
+    'approval_requested',
+    'awaiting-approval',
+    'running',
+    ...terminalWorkflowStatuses,
+  ],
+  typing: [
+    'transcript_received',
+    'processing',
+    'plan_ready',
+    'approval_requested',
+    'awaiting-approval',
+    'running',
+    ...terminalWorkflowStatuses,
+  ],
+  transcript_received: [
+    'processing',
+    'plan_ready',
+    'approval_requested',
+    'awaiting-approval',
+    'running',
+    ...terminalWorkflowStatuses,
+  ],
+  processing: [
+    'plan_ready',
+    'approval_requested',
+    'awaiting-approval',
+    'running',
+    ...terminalWorkflowStatuses,
+  ],
+  plan_ready: ['approval_requested', 'awaiting-approval', 'running', ...terminalWorkflowStatuses],
+  approval_requested: ['processing', 'running', ...terminalWorkflowStatuses],
+  running: ['plan_ready', 'approval_requested', 'awaiting-approval', ...terminalWorkflowStatuses],
+  'awaiting-approval': ['processing', 'running', ...terminalWorkflowStatuses],
   succeeded: [],
   failed: [],
-  'awaiting-approval': ['running', 'succeeded', 'failed'],
+  completed: [],
+  rejected: [],
 };
+
+function isStartedWorkflowStatus(status: WorkflowStepStatus): boolean {
+  return activeWorkflowStatuses.includes(status);
+}
+
+function isTerminalWorkflowStatus(status: WorkflowStepStatus): boolean {
+  return terminalWorkflowStatuses.includes(status);
+}
 
 function canTransitionWorkflowStatus(
   current: WorkflowStepStatus,
@@ -75,10 +138,10 @@ export function upsertWorkflowStep(
         status: incomingEvent.status,
         createdAt: incomingEvent.timestamp,
         updatedAt: incomingEvent.timestamp,
-        ...(incomingEvent.status === 'running' || incomingEvent.status === 'awaiting-approval'
+        ...(isStartedWorkflowStatus(incomingEvent.status)
           ? { startedAt: incomingEvent.timestamp }
           : {}),
-        ...(incomingEvent.status === 'succeeded' || incomingEvent.status === 'failed'
+        ...(isTerminalWorkflowStatus(incomingEvent.status)
           ? { finishedAt: incomingEvent.timestamp }
           : {}),
         ...(incomingEvent.detail !== undefined ? { detail: incomingEvent.detail } : {}),
@@ -95,12 +158,10 @@ export function upsertWorkflowStep(
     stepTitle: incomingEvent.stepTitle,
     status: incomingEvent.status,
     updatedAt: incomingEvent.timestamp,
-    ...(existingStep.startedAt === undefined &&
-    (incomingEvent.status === 'running' || incomingEvent.status === 'awaiting-approval')
+    ...(existingStep.startedAt === undefined && isStartedWorkflowStatus(incomingEvent.status)
       ? { startedAt: incomingEvent.timestamp }
       : {}),
-    ...(existingStep.finishedAt === undefined &&
-    (incomingEvent.status === 'succeeded' || incomingEvent.status === 'failed')
+    ...(existingStep.finishedAt === undefined && isTerminalWorkflowStatus(incomingEvent.status)
       ? { finishedAt: incomingEvent.timestamp }
       : {}),
     ...(incomingEvent.detail !== undefined ? { detail: incomingEvent.detail } : {}),

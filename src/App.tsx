@@ -7,42 +7,127 @@ import {
   Clock3,
   Headphones,
   LoaderCircle,
+  Mic,
+  PencilLine,
   Plus,
   RefreshCw,
   Sparkles,
   WifiOff,
 } from 'lucide-react';
-import { ApiClientError, type ApiClient, type ApiClientConfiguration } from './api/client';
+import {
+  ApiClientError,
+  createActionRequestKey,
+  DEMO_SCENARIO_ORDER,
+  getDemoScenarioDefinition,
+  type ApiClient,
+  type ClientMode,
+  type DemoScenario,
+} from './api/client';
 import { apiClient, apiClientConfiguration } from './api/configuredClient';
 import { apiCapabilities, apiRouteOverview, apiRouteStatuses } from './api/routeOverview';
 import { AppShell } from './components/AppShell';
 import { ApprovalDecisionDialog } from './components/ApprovalDecisionDialog';
 import { ContextSourcesPanel } from './components/ContextSourcesPanel';
 import { LiveVoiceCapturePanel } from './components/LiveVoiceCapturePanel';
-import { MicrophonePanel } from './components/MicrophonePanel';
+import { ModeBanner } from './components/ModeBanner';
 import { SessionControls } from './components/SessionControls';
-import { ToolApprovalDemo } from './components/ToolApprovalDemo';
 import { TranscriptTimeline } from './components/TranscriptTimeline';
 import { WorkflowProgress } from './components/WorkflowProgress';
 import { useMockSession } from './hooks/useMockSession';
 import { useSessionEventStream } from './hooks/useSessionEventStream';
 import type { Session } from './models/session';
 import { createSessionStreamStoreState, sessionStreamStoreReducer } from './stores/transcriptStore';
-import { startMockTranscription } from './services/mockTranscriptionService';
-import { getDemoWorkspace } from './services/demoWorkspaceService';
-import type { HealthCheckResponse, SessionRetrievalResponse } from './api/contracts';
-import type { PendingApprovalRequest, SessionStreamMessage } from './types';
+import type {
+  HealthCheckResponse,
+  IdempotencyKey,
+  PipelineStepResult,
+  SessionRetrievalResponse,
+} from './api/contracts';
+import type {
+  PendingApprovalRequest,
+  SessionStreamMessage,
+  WorkflowStep,
+  WorkflowStepStatus,
+} from './types';
 
 type ApiLoadState =
   | Readonly<{ status: 'idle' }>
   | Readonly<{ status: 'loading' }>
-  | Readonly<{ status: 'offline' }>
+  | Readonly<{ status: 'offline'; message?: string; fromLiveError?: boolean }>
+  | Readonly<{ status: 'timeout'; message: string; isRetrying?: boolean }>
   | Readonly<{
       status: 'success';
       session: SessionRetrievalResponse;
       health: HealthCheckResponse;
     }>
-  | Readonly<{ status: 'error'; message: string }>;
+  | Readonly<{ status: 'error'; message: string; httpStatus?: number }>;
+
+type PipelineFailureKind = 'timeout' | 'offline' | 'error';
+
+type PipelineState =
+  | Readonly<{ status: 'idle' }>
+  | Readonly<{ status: 'loading' }>
+  | Readonly<{ status: 'success'; message: string }>
+  | Readonly<{
+      status: PipelineFailureKind;
+      message: string;
+      inputText: string;
+      httpStatus?: number;
+      isRetrying?: boolean;
+    }>;
+
+function isPipelineFailureState(
+  state: PipelineState,
+): state is Extract<PipelineState, { status: PipelineFailureKind }> {
+  return state.status === 'timeout' || state.status === 'offline' || state.status === 'error';
+}
+
+function classifyPipelineError(error: unknown): Readonly<{
+  kind: PipelineFailureKind;
+  message: string;
+  httpStatus?: number;
+}> {
+  if (error instanceof ApiClientError) {
+    if (error.kind === 'timeout' || error.status === 408 || error.status === 504) {
+      return {
+        kind: 'timeout',
+        message: error.message.trim() || 'Request timed out. No response was received.',
+      };
+    }
+    if (error.kind === 'network') {
+      return {
+        kind: 'offline',
+        message: error.message.trim() || 'Network unavailable. No response was received.',
+      };
+    }
+    const safeMsg =
+      error.apiError?.error?.message_safe_for_user?.trim() ||
+      (error.message.trim() ? error.message : 'Please try again.');
+    return {
+      kind: 'error',
+      httpStatus: error.kind === 'http' ? error.status : undefined,
+      message: `Could not run the sample workflow. ${safeMsg}`,
+    };
+  }
+
+  if (
+    error instanceof DOMException &&
+    (error.name === 'AbortError' || error.name === 'TimeoutError')
+  ) {
+    return {
+      kind: 'timeout',
+      message: 'Request timed out. No response was received.',
+    };
+  }
+
+  const fallback =
+    error instanceof Error && error.message.trim() ? error.message : 'Please try again.';
+  return {
+    kind: 'error',
+    message: `Could not run the sample workflow. ${fallback}`,
+  };
+}
+
 type ApiRetryAction = 'load' | 'create';
 type ApiResponseData = Readonly<{
   session: SessionRetrievalResponse;
@@ -51,6 +136,18 @@ type ApiResponseData = Readonly<{
 
 type StreamDisplayStatus =
   'idle' | 'connecting' | 'connected' | 'reconnected' | 'reconnecting' | 'offline' | 'failed';
+
+type InputStage = 'idle' | 'listening' | 'typing';
+
+function InputStageIcon({ stage }: { stage: InputStage }) {
+  if (stage === 'listening') {
+    return <Mic className="live-indicator-icon" size={13} aria-hidden="true" />;
+  }
+  if (stage === 'typing') {
+    return <PencilLine className="live-indicator-icon" size={13} aria-hidden="true" />;
+  }
+  return <Circle className="live-indicator-icon" size={13} aria-hidden="true" />;
+}
 
 function StreamStatusIcon({ status }: { status: StreamDisplayStatus }) {
   if (status === 'connecting') {
@@ -78,6 +175,40 @@ function StreamStatusIcon({ status }: { status: StreamDisplayStatus }) {
   return <Circle className="live-indicator-icon" size={13} aria-hidden="true" />;
 }
 
+function toWorkflowStepStatus(rawStatus: string): WorkflowStepStatus {
+  if (rawStatus === 'completed' || rawStatus === 'succeeded') return 'succeeded';
+  if (rawStatus === 'waiting_approval' || rawStatus === 'awaiting_approval') {
+    return 'awaiting-approval';
+  }
+  if (rawStatus === 'failed') return 'failed';
+  if (rawStatus === 'running') return 'running';
+  return 'pending';
+}
+
+function mapPipelineStepsToWorkflowSteps(
+  sessionId: string,
+  steps: readonly PipelineStepResult[],
+  timestamp: string,
+): WorkflowStep[] {
+  return steps.map((step) => {
+    const outputMessage =
+      typeof step.output.message === 'string'
+        ? step.output.message
+        : typeof step.output.summary === 'string'
+          ? step.output.summary
+          : undefined;
+    return {
+      workflowId: `pipeline-${sessionId}`,
+      stepId: step.module,
+      stepTitle: step.module,
+      status: toWorkflowStepStatus(step.status),
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      ...(outputMessage ? { detail: outputMessage } : {}),
+    };
+  });
+}
+
 function formatApiResponse(response: unknown): string {
   return JSON.stringify(response, null, 2) ?? String(response);
 }
@@ -87,19 +218,43 @@ type AppProps = Readonly<{
     Partial<
       Pick<
         ApiClient,
-        'createSession' | 'startSession' | 'endSession' | 'runPipeline' | 'submitApprovalDecision'
+        | 'createSession'
+        | 'startSession'
+        | 'endSession'
+        | 'runPipeline'
+        | 'submitApprovalDecision'
+        | 'setDemoScenario'
+        | 'getDemoScenario'
       >
     >;
-  mode?: ApiClientConfiguration['mode'];
+  mode?: ClientMode;
+  demoScenario?: DemoScenario;
 }>;
 
-function App({ client = apiClient, mode = apiClientConfiguration.mode }: AppProps) {
+const DEFAULT_DEMO_SCENARIO: DemoScenario =
+  apiClientConfiguration.mode === 'demo' && apiClientConfiguration.demoScenario
+    ? apiClientConfiguration.demoScenario
+    : 'completion';
+
+function App({
+  client = apiClient,
+  mode = apiClientConfiguration.mode,
+  demoScenario = DEFAULT_DEMO_SCENARIO,
+}: AppProps) {
   const newSessionButtonRef = useRef<HTMLButtonElement>(null);
+  const composerInputRef = useRef<HTMLInputElement>(null);
+  const pipelineFailureHeadingRef = useRef<HTMLElement>(null);
+  const pipelineSuccessRef = useRef<HTMLSpanElement>(null);
   const apiFeedbackRef = useRef<HTMLDivElement>(null);
   const apiRetryButtonRef = useRef<HTMLButtonElement>(null);
+  const previousPipelineStatusRef = useRef<PipelineState['status']>('idle');
+  const pipelineInFlightRef = useRef(false);
+  const apiLoadInFlightRef = useRef(false);
+  const pipelineIdempotencyKeyRef = useRef<IdempotencyKey | null>(null);
+  const apiLoadIdempotencyKeyRef = useRef<IdempotencyKey | null>(null);
   const focusNewSession = useCallback(() => newSessionButtonRef.current?.focus(), []);
-  const liveLifecycle =
-    mode === 'live' && client.createSession && client.startSession && client.endSession
+  const clientLifecycle =
+    client.createSession && client.startSession && client.endSession
       ? {
           createSession: client.createSession.bind(client),
           startSession: client.startSession.bind(client),
@@ -117,31 +272,67 @@ function App({ client = apiClient, mode = apiClientConfiguration.mode }: AppProp
     captureError,
     captureActionPending,
     isLoading: isSessionLoading,
+    isRetrying: isSessionRetrying,
     createSession,
     startSession,
     endSession,
     pauseCapture,
     resumeCapture,
-    renameSession,
     setContextSourceEnabled,
     retryFailedAction,
-  } = useMockSession(mode === 'live' ? null : undefined, liveLifecycle);
+  } = useMockSession(clientLifecycle ? null : undefined, clientLifecycle);
   const createTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const stopTranscriptionRef = useRef<(() => void) | null>(null);
-  const mockEventSequenceRef = useRef(0);
   const [streamState, dispatchStreamEvent] = useReducer(
     sessionStreamStoreReducer,
     undefined,
     createSessionStreamStoreState,
   );
   const [pendingApproval, setPendingApproval] = useState<PendingApprovalRequest | null>(null);
+  const [pipelinePlanSteps, setPipelinePlanSteps] = useState<readonly WorkflowStep[]>([]);
+  const [recordedDecisionSteps, setRecordedDecisionSteps] = useState<readonly WorkflowStep[]>([]);
+  const [selectedDemoScenario, setSelectedDemoScenario] = useState<DemoScenario>(demoScenario);
+  const [isMicListening, setIsMicListening] = useState(false);
+  const [textInput, setTextInput] = useState('');
+  const [isTypingFocused, setIsTypingFocused] = useState(false);
   const { transcriptEvents: events, workflowSteps } = streamState;
+  const baseSteps = workflowSteps.length > 0 ? workflowSteps : pipelinePlanSteps;
+  const visibleWorkflowSteps = recordedDecisionSteps.reduce<WorkflowStep[]>(
+    (acc, overrideStep) => {
+      const idx = acc.findIndex((s) => s.stepId === overrideStep.stepId);
+      if (idx === -1) return [...acc, overrideStep];
+      const next = [...acc];
+      next[idx] = { ...acc[idx], ...overrideStep };
+      return next;
+    },
+    [...baseSteps],
+  );
   const appendStreamEvent = useCallback((message: SessionStreamMessage) => {
     dispatchStreamEvent({ type: 'stream-message', message });
+    const incomingWorkflowStepIds = new Set(
+      [message.event, ...(message.relatedEvents ?? [])]
+        .filter((event) => event.type === 'workflow')
+        .map((event) => event.stepId),
+    );
+    if (incomingWorkflowStepIds.size > 0) {
+      setRecordedDecisionSteps((current) =>
+        current.filter((step) => !incomingWorkflowStepIds.has(step.stepId)),
+      );
+    }
     if (message.approvalRequest) setPendingApproval(message.approvalRequest);
   }, []);
+
   useEffect(() => {
-    if (session?.status !== 'active') setPendingApproval(null);
+    if (session?.status !== 'active') {
+      setPendingApproval(null);
+      setPipelinePlanSteps([]);
+      setRecordedDecisionSteps([]);
+      setPipelineState({ status: 'idle' });
+      pipelineIdempotencyKeyRef.current = null;
+      apiLoadIdempotencyKeyRef.current = null;
+      setIsMicListening(false);
+      setIsTypingFocused(false);
+      setTextInput('');
+    }
   }, [session?.id, session?.status]);
   const eventStream = useSessionEventStream({
     client,
@@ -150,48 +341,62 @@ function App({ client = apiClient, mode = apiClientConfiguration.mode }: AppProp
     onEvent: appendStreamEvent,
   });
   const isSessionActive = session?.status === 'active';
-  const liveTransportOffline = mode === 'live' && networkStatus === 'offline';
+  const inputStage: InputStage = isMicListening
+    ? 'listening'
+    : isSessionActive && (isTypingFocused || textInput.trim().length > 0)
+      ? 'typing'
+      : 'idle';
+  const inputStageLabel =
+    inputStage === 'listening'
+      ? 'Listening…'
+      : inputStage === 'typing'
+        ? 'Typing'
+        : 'Voice or text idle';
+  const transportOffline = networkStatus === 'offline';
   const streamDisplayStatus: StreamDisplayStatus = !isSessionActive
     ? 'idle'
     : eventStream.status === 'failed'
       ? 'failed'
-      : liveTransportOffline || eventStream.status === 'disconnected'
+      : transportOffline || eventStream.status === 'disconnected'
         ? 'offline'
         : eventStream.status;
   const streamLabel =
     streamDisplayStatus === 'idle'
-      ? mode === 'mock'
-        ? 'MOCK SESSION'
-        : 'Not connected'
+      ? 'Not connected'
       : streamDisplayStatus === 'reconnected'
         ? 'Reconnected'
         : streamDisplayStatus === 'failed'
           ? 'Connection failed'
-          : streamDisplayStatus === 'connected' && mode !== 'live'
-            ? `Connected · ${mode}`
-            : streamDisplayStatus[0].toUpperCase() + streamDisplayStatus.slice(1);
+          : streamDisplayStatus[0].toUpperCase() + streamDisplayStatus.slice(1);
   const [apiState, setApiState] = useState<ApiLoadState>({ status: 'idle' });
-  const [pipelineState, setPipelineState] = useState<
-    Readonly<{ status: 'idle' | 'loading' | 'success' | 'error'; message?: string }>
-  >({ status: 'idle' });
+  const [pipelineState, setPipelineState] = useState<PipelineState>({ status: 'idle' });
   const [apiRetryAction, setApiRetryAction] = useState<ApiRetryAction>('load');
-  const [isCreatingApiSession, setIsCreatingApiSession] = useState(false);
   const previousApiStatus = useRef<ApiLoadState['status']>(apiState.status);
   const [lastApiResponse, setLastApiResponse] = useState<ApiResponseData | null>(null);
-  const isLiveOffline = mode === 'live' && networkStatus === 'offline';
-  const sessionNetworkStatus = isLiveOffline ? 'offline' : 'online';
-  const visibleApiState: ApiLoadState = isLiveOffline
+  const visibleApiState: ApiLoadState = transportOffline
     ? { status: 'offline' }
-    : apiState.status === 'offline' && networkStatus === 'online'
+    : apiState.status === 'offline' && !apiState.fromLiveError && networkStatus === 'online'
       ? { status: 'idle' }
       : apiState;
-  const apiResponse = visibleApiState.status === 'success' ? visibleApiState : lastApiResponse;
-  const isCreatingSession = loadingAction === 'create' || isCreatingApiSession;
-  const isSessionActionLoading = isSessionLoading || isCreatingApiSession;
+  const apiResponse =
+    visibleApiState.status === 'success'
+      ? visibleApiState
+      : mode === 'live'
+        ? null
+        : lastApiResponse;
+  const isApiAlert =
+    visibleApiState.status === 'error' ||
+    visibleApiState.status === 'timeout' ||
+    (mode === 'live' && visibleApiState.status === 'offline');
+  const isCreatingSession = loadingAction === 'create';
+  const isSessionActionLoading = isSessionLoading;
 
   useEffect(() => {
-    if (visibleApiState.status === 'error' && previousApiStatus.current !== 'error') {
-      if (apiRetryButtonRef.current) {
+    const isNowFailure = visibleApiState.status === 'error' || visibleApiState.status === 'timeout';
+    const wasFailure =
+      previousApiStatus.current === 'error' || previousApiStatus.current === 'timeout';
+    if (isNowFailure && !wasFailure) {
+      if (apiRetryButtonRef.current && !apiRetryButtonRef.current.disabled) {
         apiRetryButtonRef.current.focus();
       } else {
         apiFeedbackRef.current?.focus();
@@ -199,6 +404,16 @@ function App({ client = apiClient, mode = apiClientConfiguration.mode }: AppProp
     }
     previousApiStatus.current = visibleApiState.status;
   }, [visibleApiState.status]);
+
+  useEffect(() => {
+    const previous = previousPipelineStatusRef.current;
+    previousPipelineStatusRef.current = pipelineState.status;
+    if (isPipelineFailureState(pipelineState) && previous !== pipelineState.status) {
+      pipelineFailureHeadingRef.current?.focus();
+    } else if (pipelineState.status === 'success' && previous === 'loading') {
+      pipelineSuccessRef.current?.focus();
+    }
+  }, [pipelineState]);
 
   useEffect(() => {
     if (loadingAction || !createTriggerRef.current) {
@@ -213,16 +428,25 @@ function App({ client = apiClient, mode = apiClientConfiguration.mode }: AppProp
 
   async function loadWorkspace(
     options: Readonly<{
-      renameCurrentSession?: boolean;
+      sessionId?: string;
       sessionStatus?: Session['status'];
+      retryFromTimeout?: boolean;
+      retryFromFailure?: boolean;
     }> = {},
   ) {
+    if (
+      apiLoadInFlightRef.current ||
+      apiState.status === 'loading' ||
+      (apiState.status === 'timeout' && apiState.isRetrying)
+    ) {
+      return;
+    }
     const activeStatus = options.sessionStatus ?? session?.status;
     if (activeStatus !== 'active' && activeStatus !== 'ended') {
       return;
     }
 
-    const sessionId = session?.id;
+    const sessionId = options.sessionId ?? session?.id;
     if (!sessionId) {
       setApiState({
         status: 'error',
@@ -230,43 +454,32 @@ function App({ client = apiClient, mode = apiClientConfiguration.mode }: AppProp
       });
       return;
     }
-    if (networkStatus === 'offline' && mode === 'live') {
+    if (networkStatus === 'offline') {
       setApiState({ status: 'offline' });
       return;
     }
 
+    const isRetry = Boolean(options.retryFromFailure || options.retryFromTimeout);
+    const idempotencyKey =
+      isRetry && apiLoadIdempotencyKeyRef.current
+        ? apiLoadIdempotencyKeyRef.current
+        : createActionRequestKey('session-load');
+    apiLoadIdempotencyKeyRef.current = idempotencyKey;
+    apiLoadInFlightRef.current = true;
+
     setApiRetryAction('load');
-    setApiState({ status: 'loading' });
+    if (options.retryFromTimeout && apiState.status === 'timeout') {
+      setApiState({ status: 'timeout', message: apiState.message, isRetrying: true });
+    } else {
+      setApiState({ status: 'loading' });
+    }
     try {
-      const sessionResponse = await client.getSession({ session_id: sessionId });
+      const sessionResponse = await client.getSession(
+        { session_id: sessionId },
+        { idempotencyKey },
+      );
       const healthResponse = await client.healthCheck();
-      if (mode === 'mock') {
-        const result = await getDemoWorkspace();
-        if (!result.ok) {
-          setApiState({
-            status: 'error',
-            message: `Couldn’t load session. ${result.error.message}`,
-          });
-          return;
-        }
-
-        if (options.renameCurrentSession ?? true) {
-          const renameResult = renameSession(result.data.sessionName);
-          if (!renameResult.ok) {
-            setApiState({
-              status: 'error',
-              message: `Couldn’t update session. ${renameResult.error.message}`,
-            });
-            return;
-          }
-        }
-
-        dispatchStreamEvent({
-          type: 'merge-fixture-transcript',
-          events: result.data.transcript,
-        });
-      }
-
+      apiLoadIdempotencyKeyRef.current = null;
       setLastApiResponse({ session: sessionResponse, health: healthResponse });
       setApiState({
         status: 'success',
@@ -274,145 +487,313 @@ function App({ client = apiClient, mode = apiClientConfiguration.mode }: AppProp
         health: healthResponse,
       });
     } catch (error) {
-      if (error instanceof ApiClientError && error.kind === 'network') {
-        setNetworkStatus('offline');
-        setApiState({ status: 'offline' });
+      if (mode === 'live') {
+        setLastApiResponse(null);
+      }
+      if (
+        error instanceof ApiClientError &&
+        (error.kind === 'timeout' || error.status === 408 || error.status === 504)
+      ) {
+        setApiState({
+          status: 'timeout',
+          message: error.message.trim() || 'Request timed out. No response was received.',
+        });
+      } else if (error instanceof ApiClientError && error.kind === 'network') {
+        if (mode !== 'live') {
+          setNetworkStatus('offline');
+        }
+        setApiState({
+          status: 'offline',
+          fromLiveError: mode === 'live',
+          message:
+            error.message.trim() || 'Network unavailable. Could not reach the backend server.',
+        });
       } else {
         setApiState({
           status: 'error',
+          httpStatus:
+            error instanceof ApiClientError && error.kind === 'http' ? error.status : undefined,
           message:
             error instanceof Error && error.message.trim()
               ? `Couldn’t load session. ${error.message}`
               : 'Couldn’t load session. Please try again.',
         });
       }
+    } finally {
+      apiLoadInFlightRef.current = false;
     }
   }
 
   async function handleStartSession() {
     const result = await startSession();
     if (result?.ok) {
-      stopTranscriptionRef.current?.();
-      mockEventSequenceRef.current = streamState.lastAppliedSequence;
-      stopTranscriptionRef.current =
-        mode === 'mock'
-          ? startMockTranscription((event) => {
-              appendStreamEvent({
-                eventId: event.id,
-                sequence: ++mockEventSequenceRef.current,
-                event,
-              });
-            })
-          : null;
       await loadWorkspace({
-        renameCurrentSession: false,
+        sessionId: result.data.id,
         sessionStatus: result.data.status,
       });
     }
   }
 
   async function handleEndSession() {
-    const result = await endSession();
-    if (result?.ok) {
-      stopTranscriptionRef.current?.();
-      stopTranscriptionRef.current = null;
+    await endSession();
+  }
+
+  function startActionExecutionStep(
+    request: PendingApprovalRequest,
+    response: { action_id: string; status: string; message: string },
+    timestamp: string,
+  ): WorkflowStep {
+    // MOCK-ONLY ASSUMPTION: confirm with backend
+    const executionStatus: WorkflowStepStatus =
+      response.status === 'approved_and_executed' || response.status === 'simulated_completed'
+        ? 'completed'
+        : response.status === 'failed'
+          ? 'failed'
+          : 'running';
+
+    return {
+      workflowId: `pipeline-${request.sessionId}`,
+      stepId: 'tool-execution',
+      stepTitle: `${request.toolName} execution`,
+      status: executionStatus,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      ...(executionStatus === 'running' ? { startedAt: timestamp } : { finishedAt: timestamp }),
+      detail:
+        executionStatus === 'completed'
+          ? response.message
+          : executionStatus === 'failed'
+            ? response.message
+            : 'Executing the approved action…',
+    };
+  }
+
+  function handleApprovalDecisionRecorded({
+    request,
+    approved,
+    response,
+  }: {
+    request: PendingApprovalRequest;
+    approved: boolean;
+    response: { action_id: string; status: string; message: string };
+  }) {
+    const now = new Date().toISOString();
+    const isRejected = !approved || response.status.includes('reject');
+    const approvalStep: WorkflowStep = {
+      workflowId: `pipeline-${request.sessionId}`,
+      stepId: request.actionId,
+      stepTitle: request.toolName,
+      status: isRejected ? 'rejected' : 'succeeded',
+      createdAt: now,
+      updatedAt: now,
+      finishedAt: now,
+      detail: isRejected ? 'Rejected. No action was taken.' : 'Approval decision recorded.',
+    };
+
+    // Guard: Reject (approved === false or rejected status) must only record the rejection
+    // and never call the action-execution step in any client mode.
+    if (isRejected) {
+      setRecordedDecisionSteps([approvalStep]);
+      return;
+    }
+
+    const executionStep = startActionExecutionStep(request, response, now);
+    setRecordedDecisionSteps([approvalStep, executionStep]);
+  }
+
+  function handleStartNewRequest() {
+    setPendingApproval(null);
+    setPipelinePlanSteps([]);
+    setRecordedDecisionSteps([]);
+    setPipelineState({ status: 'idle' });
+    pipelineIdempotencyKeyRef.current = null;
+    setTextInput('');
+    if (isSessionActive) {
+      composerInputRef.current?.focus();
+    } else {
+      newSessionButtonRef.current?.focus();
     }
   }
 
-  async function handleRunSamplePipeline() {
-    if (!session || !client.runPipeline) {
+  async function handleRunDemoScenario() {
+    const definition = getDemoScenarioDefinition(selectedDemoScenario);
+    client.setDemoScenario?.(selectedDemoScenario);
+    dispatchStreamEvent({ type: 'reset' });
+    setPendingApproval(null);
+    setPipelinePlanSteps([]);
+    setRecordedDecisionSteps([]);
+    setLastApiResponse(null);
+    setApiState({ status: 'idle' });
+
+    const created = await createSession(undefined, definition.sessionTitle);
+    if (!created?.ok) return;
+    const started = await startSession(created.data);
+    if (!started?.ok) return;
+    await loadWorkspace({
+      sessionId: started.data.id,
+      sessionStatus: started.data.status,
+    });
+    await runTextPipeline(definition.inputText, started.data.id);
+  }
+
+  async function runTextPipeline(
+    inputText: string,
+    targetSessionId?: string,
+    retryFromState?: Extract<PipelineState, { status: PipelineFailureKind }>,
+  ) {
+    if (
+      pipelineInFlightRef.current ||
+      pipelineState.status === 'loading' ||
+      (isPipelineFailureState(pipelineState) && pipelineState.isRetrying)
+    ) {
+      return;
+    }
+
+    const activeSessionId = targetSessionId ?? session?.id;
+    if (!activeSessionId || !client.runPipeline) {
       setPipelineState({
         status: 'error',
         message: 'The configured client does not support the backend pipeline route.',
+        inputText,
       });
       return;
     }
 
-    setPipelineState({ status: 'loading' });
-    try {
-      const response = await client.runPipeline({
-        session_id: session.id,
-        input_text: 'Help me plan a focused product design review.',
+    const isOfflineBrowser =
+      networkStatus === 'offline' ||
+      (typeof navigator !== 'undefined' && navigator.onLine === false);
+    if (isOfflineBrowser) {
+      if (!retryFromState) {
+        pipelineIdempotencyKeyRef.current = createActionRequestKey('pipeline');
+      }
+      setPipelineState({
+        status: 'offline',
+        message: 'Network unavailable. No response was received.',
+        inputText,
       });
-      if (response.session_id !== session.id) {
+      return;
+    }
+
+    const idempotencyKey =
+      retryFromState && pipelineIdempotencyKeyRef.current
+        ? pipelineIdempotencyKeyRef.current
+        : createActionRequestKey('pipeline');
+    pipelineIdempotencyKeyRef.current = idempotencyKey;
+    pipelineInFlightRef.current = true;
+
+    if (retryFromState) {
+      setPipelineState({ ...retryFromState, isRetrying: true });
+    } else {
+      setPipelineState({ status: 'loading' });
+    }
+    try {
+      const response = await client.runPipeline(
+        {
+          session_id: activeSessionId,
+          input_text: inputText,
+        },
+        { idempotencyKey },
+      );
+      if (response.session_id !== activeSessionId) {
         throw new Error('The backend pipeline response belongs to a different session.');
+      }
+      pipelineIdempotencyKeyRef.current = null;
+      if (response.steps.length > 0) {
+        setPipelinePlanSteps(
+          mapPipelineStepsToWorkflowSteps(
+            activeSessionId,
+            response.steps,
+            new Date().toISOString(),
+          ),
+        );
+      }
+      // MOCK-ONLY ASSUMPTION: confirm with backend (workflow approval sub-fields are unconfirmed)
+      if (
+        response.workflow.approval_required === true &&
+        typeof response.workflow.action_id === 'string' &&
+        typeof response.workflow.tool_name === 'string'
+      ) {
+        setPendingApproval(
+          (current) =>
+            current ?? {
+              eventId: response.request_id ?? (response.workflow.action_id as string),
+              sessionId: activeSessionId,
+              actionId: response.workflow.action_id as string,
+              toolName: response.workflow.tool_name as string,
+              riskLevel:
+                typeof response.workflow.risk_level === 'string'
+                  ? response.workflow.risk_level
+                  : 'Unspecified',
+              message:
+                typeof response.workflow.message === 'string' ? response.workflow.message : '',
+            },
+        );
       }
       setPipelineState({
         status: 'success',
         message: 'Sample workflow submitted. Progress will appear from backend events.',
       });
     } catch (error) {
-      const userMessage =
-        error instanceof ApiClientError && error.apiError?.error?.message_safe_for_user
-          ? error.apiError.error.message_safe_for_user
-          : error instanceof Error && error.message.trim()
-            ? error.message
-            : 'Please try again.';
+      const classified = classifyPipelineError(error);
       setPipelineState({
-        status: 'error',
-        message: `Could not run the sample workflow. ${userMessage}`,
+        status: classified.kind,
+        message: classified.message,
+        inputText,
+        httpStatus: classified.httpStatus,
       });
+    } finally {
+      pipelineInFlightRef.current = false;
     }
+  }
+
+  function handleRetryPipeline() {
+    if (
+      pipelineInFlightRef.current ||
+      !isPipelineFailureState(pipelineState) ||
+      pipelineState.isRetrying
+    ) {
+      return;
+    }
+    void runTextPipeline(pipelineState.inputText, undefined, pipelineState);
+  }
+
+  function handleEditFailedRequest() {
+    if (!isPipelineFailureState(pipelineState)) return;
+    setTextInput(pipelineState.inputText);
+    pipelineIdempotencyKeyRef.current = null;
+    setPipelineState({ status: 'idle' });
+    composerInputRef.current?.focus();
+  }
+
+  async function handleRunSamplePipeline() {
+    await runTextPipeline('Help me plan a focused product design review.');
+  }
+
+  async function handleComposerSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmed = textInput.trim();
+    if (!session || session.status !== 'active' || !trimmed) return;
+
+    setTextInput('');
+    await runTextPipeline(trimmed);
   }
 
   async function handleCreateSession() {
     const trigger =
       document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
-    if (mode === 'live') {
-      if (!liveLifecycle) {
-        setApiRetryAction('create');
-        setApiState({
-          status: 'error',
-          message: 'The configured live API client cannot create, start, or stop sessions.',
-        });
-        return;
-      }
-
-      createTriggerRef.current = trigger;
-      const result = await createSession(undefined, 'Untitled session');
-      if (!result?.ok) return;
-    } else if (mode !== 'mock') {
-      if (!client.createSession) {
-        setApiRetryAction('create');
-        setApiState({
-          status: 'error',
-          message: 'Couldn’t create session. The configured API client cannot create sessions.',
-        });
-        return;
-      }
-
+    if (!clientLifecycle) {
       setApiRetryAction('create');
-      setIsCreatingApiSession(true);
-      setApiState({ status: 'loading' });
-      try {
-        const apiSession = await client.createSession({ title: 'Untitled session' });
-        createTriggerRef.current = trigger;
-        const result = await createSession(apiSession.id, apiSession.title);
-        if (!result?.ok) {
-          return;
-        }
-      } catch (error) {
-        setApiState({
-          status: 'error',
-          message:
-            error instanceof Error && error.message.trim()
-              ? `Couldn’t create session. ${error.message}`
-              : 'Couldn’t create session. Please try again.',
-        });
-        return;
-      } finally {
-        setIsCreatingApiSession(false);
-      }
-    } else {
-      createTriggerRef.current = trigger;
-      const result = await createSession();
-      if (!result?.ok) {
-        return;
-      }
+      setApiState({
+        status: 'error',
+        message: 'The configured API client cannot create, start, or stop sessions.',
+      });
+      return;
     }
 
-    stopTranscriptionRef.current?.();
-    stopTranscriptionRef.current = null;
+    createTriggerRef.current = trigger;
+    const result = await createSession(undefined, 'Untitled session');
+    if (!result?.ok) return;
+
     dispatchStreamEvent({ type: 'reset' });
     setLastApiResponse(null);
     setApiState({ status: 'idle' });
@@ -420,25 +801,24 @@ function App({ client = apiClient, mode = apiClientConfiguration.mode }: AppProp
   }
 
   function handleApiRetry() {
+    if (
+      apiLoadInFlightRef.current ||
+      apiState.status === 'loading' ||
+      (apiState.status === 'timeout' && apiState.isRetrying)
+    ) {
+      return;
+    }
     if (apiRetryAction === 'create') {
       void handleCreateSession();
       return;
     }
-    void loadWorkspace();
-  }
-
-  useEffect(
-    () => () => {
-      stopTranscriptionRef.current?.();
-    },
-    [],
-  );
-
-  function handleRetrySessionRequest() {
-    if (failedAction === 'create') {
-      createTriggerRef.current = newSessionButtonRef.current;
-    }
-    retryFailedAction();
+    void loadWorkspace({
+      retryFromTimeout: apiState.status === 'timeout',
+      retryFromFailure:
+        apiState.status === 'error' ||
+        apiState.status === 'timeout' ||
+        apiState.status === 'offline',
+    });
   }
 
   return (
@@ -446,7 +826,7 @@ function App({ client = apiClient, mode = apiClientConfiguration.mode }: AppProp
       onNewSession={handleCreateSession}
       isSessionLoading={isSessionActionLoading}
       isCreatingSession={isCreatingSession}
-      networkStatus={sessionNetworkStatus}
+      networkStatus={networkStatus}
       mode={mode}
     >
       <main className="main-content" id="main-content" tabIndex={-1}>
@@ -497,19 +877,25 @@ function App({ client = apiClient, mode = apiClientConfiguration.mode }: AppProp
                 </div>
                 <SessionControls
                   session={session}
-                  liveAudioEnabled={mode === 'live'}
+                  liveAudioEnabled
                   onStart={handleStartSession}
                   onPauseCapture={pauseCapture}
                   onResumeCapture={resumeCapture}
                   onEnd={handleEndSession}
-                  requestState={isCreatingApiSession ? 'loading' : requestState}
-                  loadingAction={isCreatingApiSession ? 'create' : loadingAction}
+                  requestState={requestState}
+                  loadingAction={loadingAction}
                   failedAction={failedAction}
                   error={sessionError}
+                  isRetrying={isSessionRetrying}
                   captureError={captureError}
                   captureActionPending={captureActionPending}
-                  networkStatus={sessionNetworkStatus}
-                  onRetry={handleRetrySessionRequest}
+                  networkStatus={networkStatus}
+                  onRetry={() => {
+                    if (failedAction === 'create') {
+                      createTriggerRef.current = newSessionButtonRef.current;
+                    }
+                    retryFailedAction();
+                  }}
                   onSessionEnded={focusNewSession}
                 />
               </div>
@@ -520,23 +906,38 @@ function App({ client = apiClient, mode = apiClientConfiguration.mode }: AppProp
                   <span className="event-count">
                     {events.length} {events.length === 1 ? 'moment' : 'moments'}
                   </span>
+                  <ModeBanner mode={mode} compact />
                 </div>
                 <div className="transcript-tools">
-                  {mode === 'live' && (
-                    <button
-                      className="button button-outline event-stream-reconnect"
-                      type="button"
-                      onClick={handleRunSamplePipeline}
-                      disabled={session?.status !== 'active' || pipelineState.status === 'loading'}
-                    >
-                      {pipelineState.status === 'loading' ? (
-                        <LoaderCircle className="loading-spinner" size={13} aria-hidden="true" />
-                      ) : (
-                        <Sparkles size={13} aria-hidden="true" />
-                      )}
-                      Run sample workflow
-                    </button>
-                  )}
+                  <button
+                    className="button button-outline event-stream-reconnect"
+                    type="button"
+                    aria-label="Run sample workflow"
+                    onClick={handleRunSamplePipeline}
+                    disabled={
+                      session?.status !== 'active' ||
+                      pipelineState.status === 'loading' ||
+                      (isPipelineFailureState(pipelineState) && Boolean(pipelineState.isRetrying))
+                    }
+                  >
+                    {pipelineState.status === 'loading' ? (
+                      <LoaderCircle className="loading-spinner" size={13} aria-hidden="true" />
+                    ) : (
+                      <Sparkles size={13} aria-hidden="true" />
+                    )}
+                    Run sample workflow
+                  </button>
+                  <span
+                    className={`live-indicator input-stage-indicator input-stage-${inputStage}`}
+                    data-input-stage={inputStage}
+                    aria-label="Input stage"
+                    role="status"
+                    aria-live="polite"
+                    aria-atomic="true"
+                  >
+                    <InputStageIcon stage={inputStage} />
+                    {inputStageLabel}
+                  </span>
                   <span
                     className={`live-indicator live-indicator-${streamDisplayStatus}`}
                     data-stream-status={streamDisplayStatus}
@@ -557,6 +958,7 @@ function App({ client = apiClient, mode = apiClientConfiguration.mode }: AppProp
                     <button
                       className="button button-outline event-stream-reconnect"
                       type="button"
+                      aria-label="Reconnect"
                       onClick={eventStream.reconnect}
                     >
                       <RefreshCw size={13} aria-hidden="true" />
@@ -566,11 +968,13 @@ function App({ client = apiClient, mode = apiClientConfiguration.mode }: AppProp
                   {eventStream.error && eventStream.status !== 'failed' && (
                     <span className="event-stream-error">{eventStream.error.message}</span>
                   )}
-                  {pipelineState.message && (
+                  {pipelineState.status === 'success' && (
                     <span
-                      className={pipelineState.status === 'error' ? 'event-stream-error' : ''}
-                      role={pipelineState.status === 'error' ? 'alert' : 'status'}
-                      aria-live={pipelineState.status === 'error' ? 'assertive' : 'polite'}
+                      ref={pipelineSuccessRef}
+                      className="approval-result-heading"
+                      role="status"
+                      aria-live="polite"
+                      tabIndex={-1}
                     >
                       {pipelineState.message}
                     </span>
@@ -578,27 +982,93 @@ function App({ client = apiClient, mode = apiClientConfiguration.mode }: AppProp
                 </div>
               </div>
 
+              {isPipelineFailureState(pipelineState) && (
+                <div
+                  className={`pipeline-failure pipeline-failure-${pipelineState.status}`}
+                  data-failure-kind={pipelineState.status}
+                  data-http-status={
+                    pipelineState.status === 'error' ? pipelineState.httpStatus : undefined
+                  }
+                  role="alert"
+                  aria-live="assertive"
+                >
+                  <div className="pipeline-failure-copy">
+                    <span className="pipeline-failure-title">
+                      {pipelineState.status === 'timeout' ? (
+                        <Clock3 size={15} aria-hidden="true" />
+                      ) : pipelineState.status === 'offline' ? (
+                        <WifiOff size={15} aria-hidden="true" />
+                      ) : (
+                        <CircleAlert size={15} aria-hidden="true" />
+                      )}
+                      <strong
+                        ref={pipelineFailureHeadingRef}
+                        className="pipeline-failure-heading"
+                        tabIndex={-1}
+                      >
+                        {pipelineState.status === 'timeout'
+                          ? 'Request timed out'
+                          : pipelineState.status === 'offline'
+                            ? 'Check connection'
+                            : 'Processing error'}
+                      </strong>
+                      {pipelineState.status === 'error' &&
+                        pipelineState.httpStatus !== undefined && (
+                          <span className="pipeline-http-status">
+                            HTTP {pipelineState.httpStatus}
+                          </span>
+                        )}
+                    </span>
+                    <span>{pipelineState.message}</span>
+                  </div>
+                  <div className="pipeline-failure-actions">
+                    <button
+                      className="button button-primary"
+                      type="button"
+                      aria-label="Retry request"
+                      aria-busy={Boolean(pipelineState.isRetrying)}
+                      disabled={Boolean(pipelineState.isRetrying)}
+                      onKeyDown={(event) => {
+                        if (event.repeat && (event.key === 'Enter' || event.key === ' ')) {
+                          event.preventDefault();
+                        }
+                      }}
+                      onClick={handleRetryPipeline}
+                    >
+                      {pipelineState.isRetrying ? (
+                        <LoaderCircle className="loading-spinner" size={13} aria-hidden="true" />
+                      ) : (
+                        <RefreshCw size={13} aria-hidden="true" />
+                      )}
+                      Retry
+                    </button>
+                    {pipelineState.isRetrying && (
+                      <span className="pipeline-retry-status" role="status" aria-live="polite">
+                        Retrying…
+                      </span>
+                    )}
+                    {pipelineState.status === 'error' && (
+                      <button
+                        className="button button-outline"
+                        type="button"
+                        aria-label="Edit request"
+                        disabled={Boolean(pipelineState.isRetrying)}
+                        onClick={handleEditFailedRequest}
+                      >
+                        <PencilLine size={13} aria-hidden="true" />
+                        Edit request
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <TranscriptTimeline
                 events={session?.status === 'active' || session?.status === 'ended' ? events : []}
               />
 
-              {events.length === 0 && mode === 'mock' && (
-                <div className="conversation-empty-action">
-                  <button
-                    className="button button-primary"
-                    type="button"
-                    aria-label="Explore sample conversation (local mock data)"
-                    onClick={() => loadWorkspace()}
-                    disabled={session?.status !== 'active' && session?.status !== 'ended'}
-                  >
-                    <Sparkles size={15} aria-hidden="true" /> Explore sample conversation
-                  </button>
-                  <span>Uses local fixture data only</span>
-                </div>
-              )}
-
-              {events.length > 0 && (
-                <div className="composer">
+              {(isSessionActive || events.length > 0) && (
+                <form className="composer" onSubmit={(event) => void handleComposerSubmit(event)}>
                   <button
                     className="composer-add"
                     type="button"
@@ -607,27 +1077,41 @@ function App({ client = apiClient, mode = apiClientConfiguration.mode }: AppProp
                   >
                     <Plus size={17} aria-hidden="true" />
                   </button>
-                  <span className="composer-placeholder">
-                    Your message will appear here in a future version…
-                  </span>
+                  <input
+                    ref={composerInputRef}
+                    className="composer-input"
+                    type="text"
+                    aria-label="Text request input"
+                    placeholder={
+                      isSessionActive ? 'Type a request…' : 'Start a session to type a request.'
+                    }
+                    value={textInput}
+                    onChange={(event) => setTextInput(event.target.value)}
+                    onFocus={() => setIsTypingFocused(true)}
+                    onBlur={() => setIsTypingFocused(false)}
+                    disabled={!isSessionActive}
+                  />
                   <button
                     className="composer-send"
-                    type="button"
-                    disabled
-                    aria-label="Send message (not available in demo)"
+                    type="submit"
+                    disabled={
+                      !isSessionActive ||
+                      !textInput.trim() ||
+                      pipelineState.status === 'loading' ||
+                      (isPipelineFailureState(pipelineState) && Boolean(pipelineState.isRetrying))
+                    }
+                    aria-label="Send message"
                   >
                     <ArrowUpRight size={17} aria-hidden="true" />
                   </button>
-                </div>
+                </form>
               )}
               {events.length > 0 && (
                 <p className="composer-footnote">
                   <span className="inline-lock" aria-hidden="true">
                     ●
                   </span>{' '}
-                  {mode === 'mock'
-                    ? 'Your conversation stays in this local demo.'
-                    : 'Transcript events are coming from the connected session stream.'}
+                  Transcript events are coming from the connected session stream.
                 </p>
               )}
             </div>
@@ -643,14 +1127,11 @@ function App({ client = apiClient, mode = apiClientConfiguration.mode }: AppProp
           </section>
 
           <aside className="right-rail" aria-label="Session tools">
-            {mode === 'live' ? (
-              <LiveVoiceCapturePanel
-                sessionId={session?.status === 'active' ? session.id : null}
-                client={client}
-              />
-            ) : (
-              <MicrophonePanel />
-            )}
+            <LiveVoiceCapturePanel
+              sessionId={session?.status === 'active' ? session.id : null}
+              client={client}
+              onListeningChange={setIsMicListening}
+            />
             <section
               className="panel api-panel"
               aria-labelledby="api-heading"
@@ -665,36 +1146,63 @@ function App({ client = apiClient, mode = apiClientConfiguration.mode }: AppProp
                   <CheckCircle2 size={16} aria-hidden="true" />
                 </span>
               </div>
+              <ModeBanner mode={mode} compact />
               <p className="panel-description">
-                {mode === 'mock'
-                  ? 'Typed client, local mock response. No server connection.'
-                  : mode === 'backend-mock'
-                    ? 'Typed in-memory backend mock with session events. No network connection.'
-                    : 'Typed client using the configured HTTP and SSE backend.'}
+                Typed client using the configured session, event-stream, pipeline, and approval
+                routes.
               </p>
               <div
                 ref={apiFeedbackRef}
                 className={`api-feedback api-${visibleApiState.status}`}
-                role={visibleApiState.status === 'error' ? 'alert' : 'status'}
-                aria-live={visibleApiState.status === 'error' ? 'assertive' : 'polite'}
+                data-failure-kind={
+                  visibleApiState.status === 'timeout'
+                    ? 'timeout'
+                    : visibleApiState.status === 'offline'
+                      ? 'offline'
+                      : visibleApiState.status === 'error'
+                        ? 'error'
+                        : undefined
+                }
+                data-http-status={
+                  visibleApiState.status === 'error' ? visibleApiState.httpStatus : undefined
+                }
+                role={isApiAlert ? 'alert' : 'status'}
+                aria-live={isApiAlert ? 'assertive' : 'polite'}
                 aria-busy={visibleApiState.status === 'loading'}
-                tabIndex={visibleApiState.status === 'error' ? -1 : undefined}
+                tabIndex={isApiAlert ? -1 : undefined}
               >
                 {visibleApiState.status === 'offline' ? (
                   <>
                     <WifiOff className="api-feedback-icon" size={15} aria-hidden="true" />
-                    <strong>Offline</strong>
+                    <strong>
+                      {mode === 'live' && visibleApiState.fromLiveError
+                        ? 'Network error'
+                        : 'Offline'}
+                    </strong>
                     <span>
-                      Network unavailable. Local demo data remains available; network-backed data
-                      needs a connection.
+                      {mode === 'live'
+                        ? (visibleApiState.message ??
+                          'Network unavailable. Could not reach the live backend.')
+                        : 'Network unavailable. Local demo data remains available; network-backed data needs a connection.'}
                     </span>
+                  </>
+                ) : visibleApiState.status === 'timeout' ? (
+                  <>
+                    <Clock3 className="api-feedback-icon" size={15} aria-hidden="true" />
+                    <strong>Request timed out</strong>
+                    <span>{visibleApiState.message}</span>
+                    {visibleApiState.isRetrying && (
+                      <span className="api-retry-status" role="status" aria-live="polite">
+                        Retrying…
+                      </span>
+                    )}
                   </>
                 ) : visibleApiState.status === 'loading' ? (
                   <>
                     <LoaderCircle className="api-loading-spinner" size={15} aria-hidden="true" />
-                    <strong>{isCreatingApiSession ? 'Creating session' : 'Loading'}</strong>
+                    <strong>{isCreatingSession ? 'Creating session' : 'Loading'}</strong>
                     <span>
-                      {isCreatingApiSession
+                      {isCreatingSession
                         ? 'Registering the session with the API…'
                         : 'Loading session details and health status…'}
                     </span>
@@ -717,7 +1225,9 @@ function App({ client = apiClient, mode = apiClientConfiguration.mode }: AppProp
                     </strong>
                     <span>
                       {visibleApiState.status === 'error'
-                        ? visibleApiState.message
+                        ? visibleApiState.httpStatus !== undefined
+                          ? `HTTP ${visibleApiState.httpStatus} — ${visibleApiState.message}`
+                          : visibleApiState.message
                         : visibleApiState.status === 'success'
                           ? 'Session details loaded successfully. Health check passed.'
                           : session?.status === 'ready'
@@ -727,12 +1237,16 @@ function App({ client = apiClient, mode = apiClientConfiguration.mode }: AppProp
                   </>
                 )}
               </div>
-              {visibleApiState.status === 'error' && (
-                <p className="api-retry-guidance">Your previous session data is still available.</p>
-              )}
+              {(visibleApiState.status === 'error' || visibleApiState.status === 'timeout') &&
+                mode === 'demo' && (
+                  <p className="api-retry-guidance">
+                    Your previous session data is still available.
+                  </p>
+                )}
               {import.meta.env.DEV && apiResponse && (
                 <details className="api-developer-details">
                   <summary>Developer details · raw API responses</summary>
+                  <ModeBanner mode={mode} compact />
                   <div className="api-response-details">
                     <section className="api-session-details" aria-labelledby="api-session-details">
                       <h3 id="api-session-details">Session response</h3>
@@ -748,52 +1262,116 @@ function App({ client = apiClient, mode = apiClientConfiguration.mode }: AppProp
               <div className="api-actions">
                 <button
                   ref={apiRetryButtonRef}
-                  className={`button ${visibleApiState.status === 'error' ? 'button-primary' : 'button-outline'}`}
+                  className={`button ${isApiAlert ? 'button-primary' : 'button-outline'}`}
                   type="button"
                   aria-live="polite"
                   aria-label={
-                    visibleApiState.status === 'error'
+                    isApiAlert
                       ? apiRetryAction === 'create'
                         ? 'Retry session creation'
                         : 'Retry session load'
-                      : isCreatingApiSession
+                      : isCreatingSession
                         ? 'Creating session'
                         : 'Load mock session (local data)'
                   }
+                  onKeyDown={(event) => {
+                    if (event.repeat && (event.key === 'Enter' || event.key === ' ')) {
+                      event.preventDefault();
+                    }
+                  }}
                   onClick={handleApiRetry}
-                  aria-busy={visibleApiState.status === 'loading'}
+                  aria-busy={
+                    visibleApiState.status === 'loading' ||
+                    (visibleApiState.status === 'timeout' && Boolean(visibleApiState.isRetrying))
+                  }
                   disabled={
                     visibleApiState.status === 'loading' ||
-                    visibleApiState.status === 'offline' ||
-                    isCreatingApiSession ||
+                    (visibleApiState.status === 'timeout' && Boolean(visibleApiState.isRetrying)) ||
+                    (visibleApiState.status === 'offline' &&
+                      !(mode === 'live' && visibleApiState.fromLiveError)) ||
+                    isCreatingSession ||
                     (apiRetryAction === 'load' &&
                       session?.status !== 'active' &&
                       session?.status !== 'ended')
                   }
                 >
-                  {visibleApiState.status === 'loading' ? (
+                  {visibleApiState.status === 'loading' ||
+                  (visibleApiState.status === 'timeout' && visibleApiState.isRetrying) ? (
                     <LoaderCircle className="loading-spinner" size={14} aria-hidden="true" />
                   ) : (
                     <RefreshCw size={14} aria-hidden="true" />
                   )}
                   {visibleApiState.status === 'loading'
-                    ? isCreatingApiSession
+                    ? isCreatingSession
                       ? 'Creating…'
                       : 'Loading…'
-                    : visibleApiState.status === 'error'
+                    : isApiAlert
                       ? 'Retry'
                       : 'Load mock session'}
                 </button>
               </div>
             </section>
-            {mode === 'live' ? (
-              <ApprovalDecisionDialog request={pendingApproval} client={client} />
-            ) : (
-              <ToolApprovalDemo />
+            {mode === 'demo' && (
+              <section
+                className="panel demo-scenario-panel"
+                aria-labelledby="demo-scenario-heading"
+              >
+                <div className="panel-heading">
+                  <div>
+                    <p className="eyebrow">DETERMINISTIC DEMO</p>
+                    <h2 id="demo-scenario-heading">Demo scenarios</h2>
+                  </div>
+                </div>
+                <div className="demo-scenario-controls">
+                  <label className="demo-scenario-label" htmlFor="demo-scenario-select">
+                    Demo scenario
+                  </label>
+                  <select
+                    id="demo-scenario-select"
+                    className="demo-scenario-select"
+                    aria-label="Demo scenario"
+                    value={selectedDemoScenario}
+                    onChange={(event) => {
+                      const nextScenario = event.target.value as DemoScenario;
+                      setSelectedDemoScenario(nextScenario);
+                      client.setDemoScenario?.(nextScenario);
+                    }}
+                  >
+                    {DEMO_SCENARIO_ORDER.map((scenarioId) => (
+                      <option key={scenarioId} value={scenarioId}>
+                        {getDemoScenarioDefinition(scenarioId).label}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    className="button button-outline"
+                    type="button"
+                    aria-label="Run demo scenario"
+                    onClick={() => void handleRunDemoScenario()}
+                  >
+                    Run demo scenario
+                  </button>
+                  <p className="demo-scenario-meta">
+                    Session ID:{' '}
+                    <code>{getDemoScenarioDefinition(selectedDemoScenario).sessionId}</code> ·{' '}
+                    {getDemoScenarioDefinition(selectedDemoScenario).description}
+                  </p>
+                </div>
+              </section>
             )}
-            {mode !== 'mock' && (
-              <WorkflowProgress steps={workflowSteps} sessionActive={isSessionActive ?? false} />
-            )}
+            <ApprovalDecisionDialog
+              request={pendingApproval}
+              client={client}
+              mode={mode}
+              onDecisionRecorded={handleApprovalDecisionRecorded}
+              onStartNewRequest={handleStartNewRequest}
+            />
+            <WorkflowProgress
+              steps={visibleWorkflowSteps}
+              sessionActive={isSessionActive ?? false}
+              isSimulated={mode === 'demo'}
+              mode={mode}
+            />
             <ContextSourcesPanel
               sources={session?.contextPanel.sources ?? []}
               onToggleSource={setContextSourceEnabled}

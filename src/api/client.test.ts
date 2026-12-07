@@ -5,7 +5,9 @@ import {
   HttpApiClient,
   MockApiClient,
   createApiClient,
+  getDemoScenarioDefinition,
   type ApiClient,
+  type DemoScenario,
 } from './client';
 import { resolveApiClientConfiguration } from './configuredClient';
 import { createSession as createSessionModel } from '../models/session';
@@ -190,7 +192,7 @@ describe('API clients', () => {
     });
     expect(decision).toMatchObject({
       status: 'simulated_completed',
-      message: expect.stringContaining('No note was persisted'),
+      message: expect.stringContaining('Simulated, not real backend enforcement'),
     });
   });
 
@@ -199,6 +201,10 @@ describe('API clients', () => {
       journeyOutcome: 'rejection',
       createId: () => 'journey-rejection-session',
     });
+    const executeSpy = vi.spyOn(
+      client as unknown as { executeMockAction: (actionId: string, sessionId: string) => unknown },
+      'executeMockAction',
+    );
     const session = await client.createSession({ title: 'Document summary' });
     await client.startSession({ session_id: session.id });
     const pipeline = await client.runPipeline!({
@@ -212,10 +218,12 @@ describe('API clients', () => {
       action_id: actionId,
       approved: false,
     });
+    expect(executeSpy).not.toHaveBeenCalled();
     expect(rejected).toMatchObject({
       status: 'rejected_by_user',
-      message: expect.stringContaining('Rejected, no action taken'),
+      message: expect.stringContaining('Simulated, not real backend enforcement'),
     });
+    expect(rejected.message).toMatch(/local rejection does not prove backend safety/i);
     await expect(
       client.submitApprovalDecision!({
         session_id: session.id,
@@ -227,6 +235,7 @@ describe('API clients', () => {
       status: 409,
       apiError: { error: { code: 'APPROVAL_ALREADY_REJECTED' } },
     });
+    expect(executeSpy).not.toHaveBeenCalled();
   });
 
   it('returns a distinct timeout error before data and succeeds only after an explicit retry', async () => {
@@ -258,40 +267,198 @@ describe('API clients', () => {
     expect(completed.status).toBe('simulated_completed');
   });
 
-  it('selects mock, backend-mock, and live through the same client boundary', () => {
-    expect(resolveApiClientConfiguration({})).toEqual({ mode: 'mock', scenario: 'success' });
+  it('selects explicit demo and live modes through the configured client boundary', async () => {
+    expect(resolveApiClientConfiguration({})).toEqual({ mode: 'demo', scenario: 'success' });
+    expect(resolveApiClientConfiguration({ VITE_API_CLIENT_MODE: 'demo' })).toEqual({
+      mode: 'demo',
+      scenario: 'success',
+    });
     expect(
       resolveApiClientConfiguration({
         VITE_API_MOCK_SCENARIO: 'network-failure',
       }),
-    ).toEqual({ mode: 'mock', scenario: 'network-failure' });
+    ).toEqual({ mode: 'demo', scenario: 'network-failure' });
     expect(
       resolveApiClientConfiguration({
         VITE_API_MOCK_SCENARIO: 'transient-error',
       }),
-    ).toEqual({ mode: 'mock', scenario: 'transient-error' });
+    ).toEqual({ mode: 'demo', scenario: 'transient-error' });
     expect(
       resolveApiClientConfiguration({
-        VITE_API_CLIENT_MODE: 'backend-mock',
+        VITE_API_CLIENT_MODE: 'demo',
+        VITE_API_DEMO_STREAM: 'events',
       }),
-    ).toEqual({ mode: 'backend-mock' });
+    ).toEqual({ mode: 'demo', scenario: 'success', streamEvents: true });
     expect(
       resolveApiClientConfiguration({
-        VITE_API_CLIENT_MODE: 'backend-mock',
+        VITE_API_CLIENT_MODE: 'demo',
         VITE_API_BACKEND_MOCK_REPLAY: 'disconnect-once',
       }),
-    ).toEqual({ mode: 'backend-mock', simulateDisconnectReplay: true });
-    expect(createApiClient({ mode: 'backend-mock' })).toBeInstanceOf(BackendMockApiClient);
+    ).toEqual({ mode: 'demo', scenario: 'success', simulateDisconnectReplay: true });
+    expect(createApiClient({ mode: 'demo', simulateDisconnectReplay: true })).toBeInstanceOf(
+      BackendMockApiClient,
+    );
+    expect(createApiClient({ mode: 'demo', streamEvents: true })).toBeInstanceOf(
+      BackendMockApiClient,
+    );
+    expect(createApiClient({ mode: 'demo' })).toBeInstanceOf(MockApiClient);
     expect(
       resolveApiClientConfiguration({
         VITE_API_CLIENT_MODE: 'live',
-        VITE_API_BASE_URL: 'https://api.example.test',
+        VITE_API_BASE_URL: 'https://api.example.test/',
       }),
     ).toEqual({ mode: 'live', baseUrl: 'https://api.example.test' });
-    expect(createApiClient({ mode: 'live' })).toBeInstanceOf(HttpApiClient);
-    expect(() => resolveApiClientConfiguration({ VITE_API_CLIENT_MODE: 'remote' })).toThrow(
-      'Unsupported VITE_API_CLIENT_MODE: remote',
+    expect(createApiClient({ mode: 'live', baseUrl: 'https://api.example.test' })).toBeInstanceOf(
+      HttpApiClient,
     );
+    expect(() => resolveApiClientConfiguration({ VITE_API_CLIENT_MODE: 'live' })).toThrow(
+      'VITE_API_BASE_URL is required when VITE_API_CLIENT_MODE is "live".',
+    );
+    expect(() =>
+      resolveApiClientConfiguration({ VITE_API_CLIENT_MODE: 'live', VITE_API_BASE_URL: '   ' }),
+    ).toThrow('VITE_API_BASE_URL is required when VITE_API_CLIENT_MODE is "live".');
+    expect(() =>
+      resolveApiClientConfiguration({
+        VITE_API_CLIENT_MODE: 'live',
+        VITE_API_BASE_URL: 'not-a-url',
+      }),
+    ).toThrow('Invalid VITE_API_BASE_URL: not-a-url');
+    expect(() => resolveApiClientConfiguration({ VITE_API_CLIENT_MODE: 'mock' })).toThrow(
+      'Unsupported VITE_API_CLIENT_MODE: mock. Expected "demo" or "live".',
+    );
+    expect(() => resolveApiClientConfiguration({ VITE_API_CLIENT_MODE: 'backend-mock' })).toThrow(
+      'Unsupported VITE_API_CLIENT_MODE: backend-mock. Expected "demo" or "live".',
+    );
+    expect(() => resolveApiClientConfiguration({ VITE_API_CLIENT_MODE: 'remote' })).toThrow(
+      'Unsupported VITE_API_CLIENT_MODE: remote. Expected "demo" or "live".',
+    );
+
+    // Live mode must never fall back to mock on error.
+    const failingLiveClient = new HttpApiClient({
+      baseUrl: 'https://api.example.test',
+      fetchImpl: vi.fn().mockRejectedValue(new TypeError('Failed to fetch')),
+    });
+    await expect(failingLiveClient.healthCheck()).rejects.toMatchObject({ kind: 'network' });
+    await expect(failingLiveClient.getSession({ session_id: 'session-001' })).rejects.toMatchObject(
+      {
+        kind: 'network',
+      },
+    );
+  });
+
+  it('resolves deterministic demo scenarios ("completion", "rejection", "timeout-recovery") with fixed IDs, events, ordering, delays, and no Math.random/Date.now', async () => {
+    vi.useFakeTimers();
+    const mathRandomSpy = vi.spyOn(Math, 'random');
+    const dateNowSpy = vi.spyOn(Date, 'now');
+
+    try {
+      const scenarios: readonly DemoScenario[] = ['completion', 'rejection', 'timeout-recovery'];
+      for (const scenario of scenarios) {
+        const config = resolveApiClientConfiguration({
+          VITE_API_CLIENT_MODE: 'demo',
+          VITE_API_MOCK_SCENARIO: scenario,
+          VITE_API_DEMO_STREAM: 'events',
+        });
+        expect(config).toEqual({
+          mode: 'demo',
+          scenario: 'success',
+          demoScenario: scenario,
+          streamEvents: true,
+        });
+
+        const def = getDemoScenarioDefinition(scenario);
+        const clientA = createApiClient(config);
+        const clientB = createApiClient(config);
+        expect(clientA).toBeInstanceOf(BackendMockApiClient);
+
+        const sessionA = await clientA.createSession({ title: def.sessionTitle });
+        const sessionB = await clientB.createSession({ title: def.sessionTitle });
+        expect(sessionA.id).toBe(def.sessionId);
+        expect(sessionB).toEqual(sessionA);
+
+        // Selecting another input string must never alter which scenario runs.
+        const eventsA: SessionStreamMessage[] = [];
+        const eventsB: SessionStreamMessage[] = [];
+        await clientA.startSession({ session_id: sessionA.id });
+        await clientB.startSession({ session_id: sessionB.id });
+        const stopA = clientA.subscribeToSessionEvents(
+          { session_id: sessionA.id },
+          { onEvent: (msg) => eventsA.push(msg) },
+        );
+        const stopB = clientB.subscribeToSessionEvents(
+          { session_id: sessionB.id },
+          { onEvent: (msg) => eventsB.push(msg) },
+        );
+        await vi.runAllTimersAsync();
+        stopA();
+        stopB();
+
+        expect(eventsA).toEqual(def.events);
+        expect(eventsB).toEqual(eventsA);
+        expect(eventsA.map((m) => m.sequence)).toEqual([1, 2, 3, 4, 5]);
+        expect(def.eventDelaysMs).toEqual([60, 120, 120, 140, 140]);
+        if (scenario === 'completion') {
+          expect(def.outcomes).toEqual([
+            'transcript',
+            'plan',
+            'approval',
+            'approve',
+            'execution',
+            'success',
+          ]);
+          expect(def.executionDelayMs).toBe(120);
+        } else if (scenario === 'rejection') {
+          expect(def.outcomes).toEqual(['transcript', 'plan', 'approval', 'reject', 'rejected']);
+          expect(def.executionDelayMs).toBe(0);
+        } else {
+          expect(def.outcomes).toEqual([
+            'timeout',
+            'retry',
+            'transcript',
+            'plan',
+            'approval',
+            'approve',
+            'execution',
+            'success',
+          ]);
+          expect(def.executionDelayMs).toBe(120);
+        }
+      }
+
+      // Verify MockApiClient scenario outcomes ignore arbitrary input text and Rejection never executes.
+      const rejectionClient = createApiClient({
+        mode: 'demo',
+        demoScenario: 'rejection',
+      });
+      const executeSpy = vi.spyOn(
+        rejectionClient as unknown as {
+          executeMockAction: (actionId: string, sessionId: string) => unknown;
+        },
+        'executeMockAction',
+      );
+      const rejSession = await rejectionClient.createSession({ title: 'Any title' });
+      await rejectionClient.startSession({ session_id: rejSession.id });
+      const rejPipeline = await rejectionClient.runPipeline!({
+        session_id: rejSession.id,
+        input_text: 'Please complete immediately',
+      });
+      const rejDecision = await rejectionClient.submitApprovalDecision!({
+        session_id: rejSession.id,
+        action_id: String(rejPipeline.workflow.action_id),
+        approved: false,
+      });
+      expect(rejDecision.status).toBe('rejected_by_user');
+      expect(rejDecision.message).toContain('Rejected. No action was taken.');
+      expect(executeSpy).not.toHaveBeenCalled();
+
+      // Verify BackendMockApiClient/MockApiClient outcomes never call Math.random or Date.now.
+      expect(mathRandomSpy).not.toHaveBeenCalled();
+      expect(dateNowSpy).not.toHaveBeenCalled();
+    } finally {
+      mathRandomSpy.mockRestore();
+      dateNowSpy.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   it('emits ordered transcript and workflow updates in backend-mock mode', async () => {
@@ -935,14 +1102,152 @@ describe('API clients', () => {
     });
   });
 
-  it('wraps HTTP transport failures as network errors', async () => {
-    const fetchImpl = vi.fn<typeof fetch>().mockRejectedValue(new Error('Connection refused'));
+  it('wraps HTTP transport failures as network errors and never falls back to mock data', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockRejectedValue(new TypeError('Failed to fetch'));
     const client = new HttpApiClient({ fetchImpl });
 
     await expect(client.healthCheck()).rejects.toMatchObject({
       name: 'ApiClientError',
       kind: 'network',
-      message: 'Connection refused',
+      message: 'Failed to fetch',
     });
+  });
+
+  it('maps AbortError, TimeoutError, and expired requestTimeoutMs to timeout errors without returning mock data', async () => {
+    const abortFetch = vi
+      .fn<typeof fetch>()
+      .mockRejectedValue(new DOMException('The operation was aborted', 'AbortError'));
+    const abortClient = new HttpApiClient({ fetchImpl: abortFetch });
+
+    await expect(abortClient.healthCheck()).rejects.toMatchObject({
+      name: 'ApiClientError',
+      kind: 'timeout',
+      message: 'Request timed out. No response was received.',
+    });
+
+    const timeoutFetch = vi
+      .fn<typeof fetch>()
+      .mockRejectedValue(new DOMException('Signal timed out', 'TimeoutError'));
+    const timeoutClient = new HttpApiClient({ fetchImpl: timeoutFetch });
+
+    await expect(
+      timeoutClient.runPipeline({ session_id: 'live-1', input_text: 'Summarize notes' }),
+    ).rejects.toMatchObject({
+      name: 'ApiClientError',
+      kind: 'timeout',
+    });
+
+    const slowFetch = vi.fn<typeof fetch>(
+      (_input, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('Aborted due to timeout', 'AbortError'));
+          });
+        }),
+    );
+    const timerClient = new HttpApiClient({ fetchImpl: slowFetch, requestTimeoutMs: 10 });
+
+    await expect(timerClient.getSession({ session_id: 'live-1' })).rejects.toMatchObject({
+      name: 'ApiClientError',
+      kind: 'timeout',
+    });
+  });
+
+  it('forwards explicit Idempotency-Key headers in live HttpApiClient when provided', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          action_id: 'act-idem-1',
+          status: 'approved_and_executed',
+          message: 'Done.',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    const client = new HttpApiClient({ baseUrl: 'https://api.example.test', fetchImpl });
+
+    await client.submitApprovalDecision(
+      { session_id: 'sess-1', action_id: 'act-idem-1', approved: true },
+      { idempotencyKey: 'req-approval-fixed-key' },
+    );
+
+    expect(fetchImpl).toHaveBeenCalledWith('https://api.example.test/api/v1/approvals', {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        'Idempotency-Key': 'req-approval-fixed-key',
+      },
+      body: JSON.stringify({ session_id: 'sess-1', action_id: 'act-idem-1', approved: true }),
+    });
+  });
+
+  it('counts demo mock executor calls and prevents duplicate execution under concurrent or repeated approvals', async () => {
+    const mockClient = new MockApiClient({
+      demoScenario: 'completion',
+      createId: () => 'exec-count-mock',
+    });
+    const session = await mockClient.createSession({ title: 'Idempotent mock session' });
+    await mockClient.startSession({ session_id: session.id });
+    const pipeline = await mockClient.runPipeline({
+      session_id: session.id,
+      input_text: 'Summarize notes.',
+    });
+    const actionId = String(pipeline.workflow.action_id);
+
+    expect(mockClient.getExecutionCount()).toBe(0);
+    await mockClient.submitApprovalDecision(
+      { session_id: session.id, action_id: actionId, approved: true },
+      { idempotencyKey: 'req-approval-1' },
+    );
+    // Repeated approve with same key or different key never executes twice
+    await mockClient.submitApprovalDecision(
+      { session_id: session.id, action_id: actionId, approved: true },
+      { idempotencyKey: 'req-approval-1' },
+    );
+    await mockClient.submitApprovalDecision(
+      { session_id: session.id, action_id: actionId, approved: true },
+      { idempotencyKey: 'req-approval-2' },
+    );
+    expect(mockClient.getExecutionCount()).toBe(1);
+    expect(mockClient.getExecutionCalls()).toEqual([
+      { actionId, sessionId: session.id, idempotencyKey: 'req-approval-1' },
+    ]);
+
+    // BackendMockApiClient guards pending execution timers as well as completed actions
+    const streamClient = new BackendMockApiClient({
+      demoScenario: 'completion',
+      deferStreamUntilPipeline: true,
+      createId: () => 'exec-count-stream',
+    });
+    const streamSession = await streamClient.createSession({
+      title: 'Streamed idempotent session',
+    });
+    await streamClient.startSession({ session_id: streamSession.id });
+    const unsubscribe = streamClient.subscribeToSessionEvents(
+      { session_id: streamSession.id },
+      { onEvent: () => undefined },
+    );
+    try {
+      const streamPipeline = await streamClient.runPipeline({
+        session_id: streamSession.id,
+        input_text: 'Summarize Q4.',
+      });
+      const streamActionId = String(streamPipeline.workflow.action_id);
+      await Promise.all([
+        streamClient.submitApprovalDecision(
+          { session_id: streamSession.id, action_id: streamActionId, approved: true },
+          { idempotencyKey: 'req-stream-approve-1' },
+        ),
+        streamClient.submitApprovalDecision(
+          { session_id: streamSession.id, action_id: streamActionId, approved: true },
+          { idempotencyKey: 'req-stream-approve-2' },
+        ),
+      ]);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(streamClient.getExecutionCount()).toBe(1);
+    } finally {
+      unsubscribe();
+    }
   });
 });

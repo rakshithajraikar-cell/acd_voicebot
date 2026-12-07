@@ -24,7 +24,7 @@ export default defineConfig({
     reuseExistingServer: false,
     timeout: 120_000,
     env: {
-      VITE_API_CLIENT_MODE: 'backend-mock',
+      VITE_API_CLIENT_MODE: 'demo',
       VITE_API_BASE_URL: '',
       VITE_API_MOCK_SCENARIO: 'success',
       VITE_API_BACKEND_MOCK_REPLAY: 'disconnect-once',

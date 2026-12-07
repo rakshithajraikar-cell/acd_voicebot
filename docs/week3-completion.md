@@ -9,6 +9,20 @@ and has been reviewed.
 
 These are observed results, not a claim that the full Week 3 gate is complete:
 
+- On 2026-12-07, after completing W6 demo/live hardening (explicit `demo` vs `live` mode config,
+  deterministic demo scenarios, persistent `DEMO MODE` / `LIVE` banners, live `role="alert"` error
+  classification without mock fallback, explicit timeout retries with `Retrying…`, client
+  idempotency keys and at-most-once execution guards, execution-spy journey tests, and
+  [demo-mode.md](./demo-mode.md)), full frontend and started-backend checks passed:
+  - `npm run format:check`: passed (`All matched files use Prettier code style!`).
+  - `npm test -- --run`: `23` test files passed (`192 passed` tests; `5` live-backend tests in
+    `src/api/liveBackend.integration.test.ts` skipped when `LIVE_BACKEND` is unset).
+  - `npm run build` (`tsc -b && vite build`) and `npm run lint` (`eslint .`): passed.
+  - `npm run test:e2e`: `2 passed` (`e2e/w6-flow.spec.ts`).
+  - `npm run test:smoke`: `4 passed` (`1` deselected by `-t "smoke test"`) against
+    `RADHIKA-BACKEND` (`b9b4b00`) running on `http://127.0.0.1:8001`.
+  - `npm run test:integration`: `5 passed` (`src/api/liveBackend.integration.test.ts`) against
+    `RADHIKA-BACKEND` (`b9b4b00`) running on `http://127.0.0.1:8001`.
 - On 2026-12-06, the clean-clone-safe default validation passed: `npm test -- --run` reported
   163 passed and 5 live-backend integration tests skipped; `npm run build` and `npm run lint`
   passed. The live integration suite is opt-in with `LIVE_BACKEND=1` (or `true`) and must be run
@@ -163,8 +177,10 @@ reviewable evidence:
 - [x] The full started-backend integration test passes, in addition to
       `npm test -- --run`, `npm run build`, `npm run test:e2e`, `npm run lint`,
       `npm run format:check`, and `git diff --check`.
-- [ ] Demo and handoff describe what is live, what is mocked, and any remaining backend dependency
-      without overstating completion.
+- [x] Demo and handoff describe what is live, what is mocked, and any remaining backend dependency
+      without overstating completion. (See [demo-mode.md](./demo-mode.md),
+      [keyboard-only-walkthrough.md](./keyboard-only-walkthrough.md), `DEMO MODE` UI banners,
+      `// MOCK-ONLY ASSUMPTION` markers, and the capability matrix above.)
 
 ## Completion evidence to attach
 

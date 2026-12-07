@@ -33,8 +33,10 @@ export type ApiErrorPayload = Readonly<{
 }>;
 
 export type ApprovalDecisionError = ApiErrorPayload;
+// MOCK-ONLY ASSUMPTION: confirm with backend
 export type ApprovalDecisionStatus = string;
 
+// MOCK-ONLY ASSUMPTION: confirm with backend
 export type ApprovalDecisionRequest = Readonly<{
   session_id?: string | null;
   action_id: string;
@@ -42,6 +44,7 @@ export type ApprovalDecisionRequest = Readonly<{
   reason?: string | null;
 }>;
 
+// MOCK-ONLY ASSUMPTION: confirm with backend
 export type ApprovalDecisionResponse = Readonly<{
   action_id: string;
   status: ApprovalDecisionStatus;
@@ -60,6 +63,14 @@ export const API_ROUTES = {
   health: '/api/v1/health',
 } as const;
 
+// MOCK-ONLY ASSUMPTION: backend has not defined a client idempotency or request key format or header name
+export type IdempotencyKey = string;
+
+// MOCK-ONLY ASSUMPTION: backend has not defined client request options or an Idempotency-Key header
+export type ApiRequestOptions = Readonly<{
+  idempotencyKey?: IdempotencyKey;
+}>;
+
 export type SessionCreationRequest = Readonly<{
   title: string;
 }>;
@@ -74,6 +85,7 @@ export type BackendSessionEvent = Readonly<{
   seq: number;
   session_id: string;
   event_type: string;
+  // MOCK-ONLY ASSUMPTION: confirm with backend
   payload: Readonly<Record<string, unknown>>;
   timestamp: ApiTimestamp;
 }>;
@@ -81,12 +93,14 @@ export type BackendSessionEvent = Readonly<{
 export type PipelineRunRequest = Readonly<{
   input_text?: string | null;
   audio_base64?: string | null;
+  // MOCK-ONLY ASSUMPTION: confirm with backend
   risk_override?: string | null;
 }>;
 
 export type PipelineStepResult = Readonly<{
   module: string;
   status: string;
+  // MOCK-ONLY ASSUMPTION: confirm with backend
   output: Readonly<Record<string, unknown>>;
 }>;
 
@@ -97,13 +111,16 @@ export type PipelineRunResponse = Readonly<{
   request_id: string | null;
   transcript: string;
   ai_response: string;
+  // MOCK-ONLY ASSUMPTION: confirm with backend
   workflow: Readonly<Record<string, unknown>>;
   steps: readonly PipelineStepResult[];
   total_latency_ms: number;
 }>;
 
+// MOCK-ONLY ASSUMPTION: confirm with backend (client-normalized session model from BackendSessionResponse)
 export type SessionMutationResponse = Session;
 export type SessionRetrievalRequest = Readonly<{ session_id: SessionId }>;
+// MOCK-ONLY ASSUMPTION: confirm with backend (client-normalized session model from BackendSessionResponse)
 export type SessionRetrievalResponse = Session;
 export type HealthCheckRequest = void;
 
