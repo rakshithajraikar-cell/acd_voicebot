@@ -31,4 +31,4 @@ jobs:
         env:
           PYTHONPATH: projects/sde-6-voicebot:projects/sde-6-voicebot/src
         run: |
-          python -m pytest projects/sde-6-voicebot/tests -v
+          python -m pytest projects/sde-6-voicebot/tests -v --timeout=60

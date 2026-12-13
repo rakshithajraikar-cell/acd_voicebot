@@ -181,7 +181,7 @@ python -m tools.profile_audio --iterations 500 --chunk-duration 20
 - **Peak memory usage:** `0.48 MiB`
 
 ### Stress & Hardening Verification
-- `tests/stress/test_long_session.py` — 30-minute simulated session (90,000 chunks of 20 ms) verifying bounded memory and active lifecycle state.
+- `tests/stress/test_long_session.py` — 6,000-chunk fast-forward stress session (`@pytest.mark.timeout(60)`) verifying bounded `tracemalloc` memory, strict sequence ordering, and active lifecycle state.
 - `tests/stress/test_device_failure.py` — Repeated `simulate_device_loss()` calls verifying graceful recovery without buffer leaks.
 - `tests/test_capture_state.py` — Verifies `get_capture_state()` transitions (`stopped` -> `recording` -> `paused` -> `recording` -> `stopped`).
 - `tests/test_no_disk_write.py` — Confirms zero `.wav` / `.raw` files are written to disk by default.

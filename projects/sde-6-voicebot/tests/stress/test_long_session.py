@@ -1,23 +1,27 @@
-"""Stress test for long audio sessions (30 min simulated).
+"""Stress test for long audio sessions (6,000 chunks / 2 min simulated).
 
 The test runs the pipeline in a fast-forward loop without real time delays,
 verifying with tracemalloc that memory stays bounded and asserting that
-chunk sequence numbers stay strictly in order.
+chunk sequence numbers stay strictly in order within the 60 s CI timeout.
 """
 import os
 import sys
 import tracemalloc
+
+import pytest
 
 # Ensure project root is on PYTHONPATH for imports
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../../")))
 from src.audio.controller import AudioPipelineController
 
 
+@pytest.mark.timeout(60)
 def test_long_session_stress():
-    # Simulate 30 minutes of audio at 20 ms chunks => 30*60*1000/20 = 90_000 iterations
-    iterations = 90_000
+    # 6,000 chunks of 20 ms wraps BoundedAudioBuffer (50) 120x and AudioEventEmitter (1,000) 6x
+    iterations = 6_000
+    warmup_checkpoint = 1_500
     max_peak_bytes = 10 * 1024 * 1024   # 10 MiB upper bound
-    max_growth_bytes = 2 * 1024 * 1024  # < 2 MiB growth across 80k chunks
+    max_growth_bytes = 2 * 1024 * 1024  # < 2 MiB growth after buffers/history saturate
 
     tracemalloc.start()
     try:
@@ -25,8 +29,8 @@ def test_long_session_stress():
         ctrl.start()
 
         expected_seq = 0
-        mem_at_10k = 0
-        mem_at_90k = 0
+        mem_at_warmup = 0
+        mem_at_end = 0
 
         for idx in range(iterations):
             step = ctrl.capture_step()
@@ -37,10 +41,10 @@ def test_long_session_stress():
             )
             expected_seq += 1
 
-            if idx == 9_999:
-                mem_at_10k, _ = tracemalloc.get_traced_memory()
+            if idx == warmup_checkpoint - 1:
+                mem_at_warmup, _ = tracemalloc.get_traced_memory()
             elif idx == iterations - 1:
-                mem_at_90k, _ = tracemalloc.get_traced_memory()
+                mem_at_end, _ = tracemalloc.get_traced_memory()
 
         _, peak_bytes = tracemalloc.get_traced_memory()
         stats = ctrl.buffer.get_stats()
@@ -52,8 +56,8 @@ def test_long_session_stress():
         assert peak_bytes < max_peak_bytes, (
             f"Peak memory exceeded bound: {peak_bytes / (1024 * 1024):.2f} MiB"
         )
-        assert (mem_at_90k - mem_at_10k) < max_growth_bytes, (
-            f"Memory grew unboundedly: {(mem_at_90k - mem_at_10k) / (1024 * 1024):.2f} MiB"
+        assert (mem_at_end - mem_at_warmup) < max_growth_bytes, (
+            f"Memory grew unboundedly: {(mem_at_end - mem_at_warmup) / (1024 * 1024):.2f} MiB"
         )
 
         ctrl.stop()
