@@ -1,0 +1,172 @@
+Week 4 verification rerun - 2026-12-13
+
+===== Unit tests: npm test -- --run =====
+
+> academia-ai-voice-copilot@0.1.0 test
+> vitest run --run
+
+
+[1m[7m[36m RUN [39m[27m[22m [36mv2.1.9 [39m[90mD:/voice Anti[39m
+
+ [32m✓[39m src/stores/transcriptStore.test.ts [2m([22m[2m13 tests[22m[2m)[22m[90m 21[2mms[22m[39m
+ [32m✓[39m src/services/sessionService.test.ts [2m([22m[2m8 tests[22m[2m)[22m[90m 64[2mms[22m[39m
+ [2m[90m↓[39m[22m src/api/liveBackend.integration.test.ts [2m([22m[2m5 tests[22m[2m | [22m[33m5 skipped[39m[2m)[22m
+ [32m✓[39m src/components/WorkflowProgress.test.tsx [2m([22m[2m6 tests[22m[2m)[22m[33m 471[2mms[22m[39m
+ [32m✓[39m src/api/client.test.ts [2m([22m[2m34 tests[22m[2m)[22m[33m 927[2mms[22m[39m
+   [33m[2m✓[22m[39m API clients[2m > [22mrepeats completion, rejection, and timeout-recovery with fixed IDs and fixed event order [33m378[2mms[22m[39m
+ [32m✓[39m src/components/TranscriptTimeline.test.tsx [2m([22m[2m11 tests[22m[2m)[22m[33m 1385[2mms[22m[39m
+   [33m[2m✓[22m[39m TranscriptTimeline[2m > [22mmarks a revised final segment and announces its updated text politely [33m601[2mms[22m[39m
+ [32m✓[39m src/components/LiveVoiceCapturePanel.test.tsx [2m([22m[2m8 tests[22m[2m)[22m[33m 1555[2mms[22m[39m
+   [33m[2m✓[22m[39m LiveVoiceCapturePanel - real browser audio & permission path[2m > [22mcovers permission denied: surfaces browser NotAllowedError without sending audio [33m342[2mms[22m[39m
+   [33m[2m✓[22m[39m LiveVoiceCapturePanel - real browser audio & permission path[2m > [22mcovers permission granted, recording start/stop, local review, and upload transcription success [33m351[2mms[22m[39m
+ [32m✓[39m src/services/audioCaptureService.test.ts [2m([22m[2m9 tests[22m[2m)[22m[90m 29[2mms[22m[39m
+ [32m✓[39m src/api/contracts.test.ts [2m([22m[2m3 tests[22m[2m)[22m[90m 24[2mms[22m[39m
+ [32m✓[39m src/components/SessionControls.test.tsx [2m([22m[2m12 tests[22m[2m)[22m[33m 3378[2mms[22m[39m
+   [33m[2m✓[22m[39m SessionControls[2m > [22mshows text status and disables lifecycle actions when no session exists [33m353[2mms[22m[39m
+   [33m[2m✓[22m[39m SessionControls[2m > [22mannounces capture start, pause, and resume once for each state transition [33m1152[2mms[22m[39m
+   [33m[2m✓[22m[39m SessionControls[2m > [22mruns the mock capture state machine with keyboard-operable controls [33m759[2mms[22m[39m
+ [32m✓[39m src/models/session.test.ts [2m([22m[2m5 tests[22m[2m)[22m[90m 29[2mms[22m[39m
+ [32m✓[39m src/components/ApprovalDecisionDialog.test.tsx [2m([22m[2m11 tests[22m[2m)[22m[33m 5098[2mms[22m[39m
+   [33m[2m✓[22m[39m ApprovalDecisionDialog[2m > [22muses a modal focus loop and restores focus to its trigger on Escape [33m555[2mms[22m[39m
+   [33m[2m✓[22m[39m ApprovalDecisionDialog[2m > [22msends the required rejected decision and displays the backend response without claiming safety [33m410[2mms[22m[39m
+   [33m[2m✓[22m[39m ApprovalDecisionDialog[2m > [22msubmits approval, announces loading, and shows the backend response [33m453[2mms[22m[39m
+   [33m[2m✓[22m[39m ApprovalDecisionDialog[2m > [22mshows a safe backend error and does not offer a duplicate resubmission [33m302[2mms[22m[39m
+   [33m[2m✓[22m[39m ApprovalDecisionDialog[2m > [22mdoes not resubmit the same action if it is replayed with a new event ID [33m999[2mms[22m[39m
+   [33m[2m✓[22m[39m ApprovalDecisionDialog[2m > [22mdoes not show an old response after the pending approval changes [33m717[2mms[22m[39m
+   [33m[2m✓[22m[39m ApprovalDecisionDialog[2m > [22mreports a mismatched response as an error instead of accepting a stale decision [33m631[2mms[22m[39m
+   [33m[2m✓[22m[39m ApprovalDecisionDialog[2m > [22mshows Approval requested with Awaiting approval until decision exists, and records decision separately from execution [33m315[2mms[22m[39m
+   [33m[2m✓[22m[39m ApprovalDecisionDialog[2m > [22mguards double-clicks and repeated Enter presses on Approve with a single idempotent submission [33m484[2mms[22m[39m
+ [32m✓[39m src/services/sessionEventStreamService.test.ts [2m([22m[2m2 tests[22m[2m)[22m[90m 126[2mms[22m[39m
+ [32m✓[39m src/components/ContextSourcesPanel.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[33m 1764[2mms[22m[39m
+   [33m[2m✓[22m[39m ContextSourcesPanel[2m > [22mlists source labels and types with accessible switch controls [33m1078[2mms[22m[39m
+   [33m[2m✓[22m[39m ContextSourcesPanel[2m > [22msupports keyboard toggling and reports the explicit source state change [33m664[2mms[22m[39m
+ [32m✓[39m src/fixtures/transcript.test.ts [2m([22m[2m2 tests[22m[2m)[22m[90m 16[2mms[22m[39m
+ [32m✓[39m src/api/routeOverview.test.ts [2m([22m[2m6 tests[22m[2m)[22m[90m 20[2mms[22m[39m
+ [32m✓[39m src/components/LiveRegionProvider.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[33m 664[2mms[22m[39m
+   [33m[2m✓[22m[39m LiveRegionProvider[2m > [22mkeeps one polite status region mounted and batches unique announcements [33m507[2mms[22m[39m
+ [32m✓[39m src/services/mockCaptureService.test.ts [2m([22m[2m2 tests[22m[2m)[22m[90m 15[2mms[22m[39m
+ [32m✓[39m src/journeys/voiceCopilotJourney.test.tsx [2m([22m[2m10 tests[22m[2m)[22m[33m 22170[2mms[22m[39m
+   [33m[2m✓[22m[39m Voice Co-Pilot behavior-focused user journeys[2m > [22mcovers typing and listening labels, transcript received, processing, plan ready, approval requested, and approve then completed [33m6458[2mms[22m[39m
+   [33m[2m✓[22m[39m Voice Co-Pilot behavior-focused user journeys[2m > [22mrejects without ever calling the execution spy and offers Start a new request recovery [33m2737[2mms[22m[39m
+   [33m[2m✓[22m[39m Voice Co-Pilot behavior-focused user journeys[2m > [22mcovers timeout with retry, offline Check connection, and generic failure with Retry or Edit request [33m1716[2mms[22m[39m
+   [33m[2m✓[22m[39m Voice Co-Pilot behavior-focused user journeys[2m > [22mselects deterministic demo scenarios via visible control ("completion", "rejection", "timeout-recovery") with no backend URL or API keys [33m3372[2mms[22m[39m
+   [33m[2m✓[22m[39m Voice Co-Pilot behavior-focused user journeys[2m > [22mverifies rejection demo scenario completes with "Rejected. No action was taken." and zero execution calls [33m1277[2mms[22m[39m
+   [33m[2m✓[22m[39m Execution-spy behavior contracts across demo and live modes[2m > [22mruns demo mode with zero env vars, shows the persistent demo banner, and completes with exactly one execution [33m1373[2mms[22m[39m
+   [33m[2m✓[22m[39m Execution-spy behavior contracts across demo and live modes[2m > [22mrejects cleanly in demo mode with zero executions [33m1215[2mms[22m[39m
+   [33m[2m✓[22m[39m Execution-spy behavior contracts across demo and live modes[2m > [22mrecovers from an approval timeout with one same-key retry and one execution [33m1714[2mms[22m[39m
+   [33m[2m✓[22m[39m Execution-spy behavior contracts across demo and live modes[2m > [22mguards double-clicking Approve so execution runs at most once [33m1201[2mms[22m[39m
+   [33m[2m✓[22m[39m Execution-spy behavior contracts across demo and live modes[2m > [22mshows live backend failures as role="alert" error states and never produces mock or success output [33m1102[2mms[22m[39m
+ [32m✓[39m src/App.test.tsx [2m([22m[2m46 tests[22m[2m)[22m[33m 37893[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mdoes not commit a native scenario change emitted during Tab traversal [33m517[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mlinks an empty request error to the input and focuses the invalid field [33m3256[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22msubmits a streamed live approval rejection through the typed client and shows its response [33m2077[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mlets keyboard users skip directly to main content [33m556[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mkeeps navigation controls in a predictable keyboard tab order [33m503[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mlets keyboard users create and start a mock session [33m2094[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mruns the capture flow without microphone access or network requests [33m1018[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mvisits every enabled tab stop, activates the context switch with Space, and leaves the final stop [33m699[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mshows demo mode and starts a session [33m634[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mannounces meaningful stream status changes with matching status icons [33m1236[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mshows permanent stream failure and reconnects with subscription cleanup [33m548[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mkeeps screen context off through session start until the user explicitly enables it [33m808[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mends a session immediately and disables invalid actions [33m657[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mshows transcript events only for active or ended sessions [33m1254[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mshows demo stream mode and renders its streamed workflow progress [33m2604[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mregisters a newly created demo-stream session before loading it [33m540[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mstreams interim transcript updates into one segment and finalizes it through the unified demo scenario flow [33m825[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mshows mock client errors with an accessible retry and no success-shaped data [33m456[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mrecovers from a transient API error with keyboard activation [33m390[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mretries a failed request from the keyboard and restores the active session [33m859[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mpreserves the displayed transcript when a later session request fails [33m394[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mshows simulated network offline state and restores online readiness uniformly [33m313[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mtransitions offline and online identically across browser network changes [33m570[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mkeeps capture state intact while toggling offline and online [33m718[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mshows an accessible loading state until the mock client resolves [33m725[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mkeeps API controls keyboard accessible on mobile and desktop [33m1189[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mrequests microphone only on explicit user action and uploads audio only after separate consent in live mode [33m767[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mhandles microphone permission rejection gracefully without transmitting audio in live mode [33m607[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mhandles transcription failure in live mode without retrying [33m446[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mshows Listening… only after explicit microphone start and Typing for text input without auto-recording audio [33m1060[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mshows Plan ready with existing plan steps and Approval requested with contract fields from runPipeline [33m655[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mkeeps approval separate from execution: shows Awaiting approval, then Executing… and Action completed [33m636[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mshows Rejected. No action was taken. and Start a new request recovery without calling execution on Reject [33m693[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mshows distinct timeout, offline/network, and processing failure states with recovery actions and never fabricates success data [33m1085[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mshows persistent accessible demo banner on workspace, approval preview, and results, and hides it in live mode in favor of LIVE indicator [33m1298[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22moffers explicit live retry and demo-switch actions after connection refusal [33m593[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mreports real live backend network, timeout, and HTTP errors with role="alert" and never produces mock or success results [33m737[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mmakes timeout retry explicit: never auto-retries silently, disables Retry while in flight, and shows "Retrying…" status text [33m1493[2mms[22m[39m
+   [33m[2m✓[22m[39m Week 1 app shell[2m > [22mreuses one approval idempotency key after timeout and executes only once [33m1610[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m19 passed[39m[22m[2m | [22m[33m1 skipped[39m[90m (20)[39m
+[2m      Tests [22m [1m[32m193 passed[39m[22m[2m | [22m[33m5 skipped[39m[90m (198)[39m
+[2m   Start at [22m 10:32:22
+[2m   Duration [22m 41.27s[2m (transform 3.30s, setup 13.22s, collect 8.42s, tests 75.65s, environment 36.81s, prepare 6.06s)[22m
+
+Exit code: 0
+
+===== Full end-to-end suite: npm run test:e2e =====
+
+> academia-ai-voice-copilot@0.1.0 test:e2e
+> playwright test
+
+
+Running 22 tests using 1 worker
+
+  ok  1 e2e\accessibility.spec.ts:146:1 › passes axe on each normal journey stage (15.0s)
+  ok  2 e2e\accessibility.spec.ts:178:1 › passes axe on the rejected journey stage (5.1s)
+  ok  3 e2e\accessibility.spec.ts:195:1 › passes axe on the failed journey stage (5.2s)
+  ok  4 e2e\keyboard-journeys.spec.ts:72:1 › skip link and screen-context switch have visible keyboard focus (3.6s)
+  ok  5 e2e\keyboard-journeys.spec.ts:135:1 › Tab leaves the selected demo scenario unchanged and advances focus (1.5s)
+  ok  6 e2e\keyboard-journeys.spec.ts:150:1 › completes the normal journey using keyboard controls only (5.9s)
+  ok  7 e2e\keyboard-journeys.spec.ts:171:1 › rejects a request using keyboard controls only (5.1s)
+  ok  8 e2e\keyboard-journeys.spec.ts:195:1 › recovers from timeout using keyboard controls only (4.8s)
+  ok  9 e2e\keyboard-journeys.spec.ts:231:1 › keeps status and risk contrast, and supports forced colors and reduced motion (3.5s)
+  ok 10 e2e\keyboard-responsive-journeys.spec.ts:146:3 › completes the normal journey by keyboard at 375px (5.1s)
+  ok 11 e2e\keyboard-responsive-journeys.spec.ts:178:3 › rejects the request by keyboard at 375px (5.8s)
+  ok 12 e2e\keyboard-responsive-journeys.spec.ts:205:3 › recovers from timeout by keyboard at 375px (6.3s)
+  ok 13 e2e\keyboard-responsive-journeys.spec.ts:146:3 › completes the normal journey by keyboard at 1280px (5.7s)
+  ok 14 e2e\keyboard-responsive-journeys.spec.ts:178:3 › rejects the request by keyboard at 1280px (5.8s)
+  ok 15 e2e\keyboard-responsive-journeys.spec.ts:205:3 › recovers from timeout by keyboard at 1280px (6.6s)
+  ok 16 e2e\normal-flow.spec.ts:3:1 › completes a normal simulated request after explicit approval (4.0s)
+  ok 17 e2e\normal-flow.spec.ts:88:1 › reports trace unavailable and does not complete when the trace endpoint returns 404 (2.6s)
+  ok 18 e2e\rejected-approval.spec.ts:3:1 › rejects a request without executing it and offers a new request (3.6s)
+  ok 19 e2e\timeout-recovery.spec.ts:3:1 › recovers from an approval timeout with one same-key execution (4.6s)
+  ok 20 e2e\w6-flow.spec.ts:3:1 › backend mock completes the W6 stream, approval preview, and privacy flow (10.6s)
+  ok 21 e2e\w6-flow.spec.ts:159:1 › keeps transcript and approval usable at narrow widths and 200% zoom (12.0s)
+  ok 22 e2e\w6-flow.spec.ts:307:1 › live backend failure shows explicit choices without presenting mock success (2.3s)
+
+  22 passed (2.3m)
+Exit code: 0
+
+===== Accessibility spec: e2e/accessibility.spec.ts =====
+
+> academia-ai-voice-copilot@0.1.0 test:e2e
+> playwright test e2e/accessibility.spec.ts
+
+
+Running 3 tests using 1 worker
+
+  ok 1 e2e\accessibility.spec.ts:146:1 › passes axe on each normal journey stage (14.7s)
+  ok 2 e2e\accessibility.spec.ts:178:1 › passes axe on the rejected journey stage (5.1s)
+  ok 3 e2e\accessibility.spec.ts:195:1 › passes axe on the failed journey stage (5.1s)
+
+  3 passed (38.8s)
+Exit code: 0
+
+===== Production build: npm run build =====
+
+> academia-ai-voice-copilot@0.1.0 build
+> tsc -b && vite build
+
+[36mvite v5.4.21 [32mbuilding for production...[36m[39m
+transforming...
+[32m✓[39m 1604 modules transformed.
+rendering chunks...
+computing gzip size...
+[2mdist/[22m[32mindex.html                 [39m[1m[2m  0.59 kB[22m[1m[22m[2m │ gzip:  0.36 kB[22m
+[2mdist/[22m[35massets/index-DDKbbXpV.css  [39m[1m[2m 44.71 kB[22m[1m[22m[2m │ gzip:  9.70 kB[22m
+[2mdist/[22m[36massets/index-BiNe-YO8.js   [39m[1m[2m296.83 kB[22m[1m[22m[2m │ gzip: 85.24 kB[22m
+[32m✓ built in 3.79s[39m
+Exit code: 0
+
+VERIFICATION RESULT: ALL COMMANDS PASSED

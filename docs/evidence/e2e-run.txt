@@ -1,0 +1,12 @@
+﻿
+> academia-ai-voice-copilot@0.1.0 test:e2e:evidence
+> playwright test e2e/normal-flow.spec.ts e2e/rejected-approval.spec.ts e2e/timeout-recovery.spec.ts
+
+
+Running 3 tests using 1 worker
+
+  ok 1 e2e\normal-flow.spec.ts:3:1 › completes a normal simulated request after explicit approval (4.0s)
+  ok 2 e2e\rejected-approval.spec.ts:3:1 › rejects a request without executing it and offers a new request (4.3s)
+  ok 3 e2e\timeout-recovery.spec.ts:3:1 › recovers from an approval timeout with one same-key execution (4.4s)
+
+  3 passed (25.7s)

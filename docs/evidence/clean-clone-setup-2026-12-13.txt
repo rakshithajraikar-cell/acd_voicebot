@@ -1,0 +1,426 @@
+Clean-clone setup verification - 2026-12-13
+Source: D:/voice Anti
+Clone: C:\Users\Shivani\AppData\Local\Temp\acd_voicebot-week4-clean-clone-d36d860cd2ea4058a1efee4ef0cb0041
+
+===== Clean install =====
+Command: npm ci
+npm warn deprecated whatwg-encoding@3.1.1: Use @exodus/bytes instead for a more spec-conformant and faster implementation
+npm warn deprecated eslint@9.39.5: This version is no longer supported. Please see https://eslint.org/version-support for other options.
+
+added 291 packages, and audited 292 packages in 2m
+
+69 packages are looking for funding
+  run `npm fund` for details
+
+15 vulnerabilities (10 moderate, 2 high, 3 critical)
+
+To address issues that do not require attention, run:
+  npm audit fix
+
+To address all issues (including breaking changes), run:
+  npm audit fix --force
+
+Run `npm audit` for details.
+npm warn install-scripts 1 package has install scripts not yet covered by allowScripts:
+npm warn install-scripts   esbuild@0.21.5 (postinstall: node install.js)
+npm warn install-scripts
+npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.
+Result: PASS (exit code 0)
+
+Initial wrapper stopped after npm ci because its status collection was incorrect; npm ci passed. Remaining commands are run below.
+===== Unit tests =====
+Command: npm test -- --run
+
+> academia-ai-voice-copilot@0.1.0 test
+> vitest run --run
+
+
+ RUN  v2.1.9 C:/Users/Shivani/AppData/Local/Temp/acd_voicebot-week4-clean-clone-d36d860cd2ea4058a1efee4ef0cb0041
+
+ ✓ src/stores/transcriptStore.test.ts (13 tests) 46ms
+ ✓ src/services/sessionService.test.ts (8 tests) 69ms
+ ↓ src/api/liveBackend.integration.test.ts (5 tests | 5 skipped)
+ ✓ src/api/client.test.ts (34 tests) 1251ms
+   ✓ API clients > repeats completion, rejection, and timeout-recovery with fixed IDs and fixed event order 397ms
+ ✓ src/components/WorkflowProgress.test.tsx (6 tests) 1914ms
+   ✓ WorkflowProgress > shows each workflow step once and updates its latest streamed status 865ms
+   ✓ WorkflowProgress > renders every extended stage with a clear label, description, icon, and non-bare in-progress text 432ms
+ ✓ src/components/TranscriptTimeline.test.tsx (11 tests) 3059ms
+   ✓ TranscriptTimeline > sorts events by timestamp and id without mutating its input 591ms
+   ✓ TranscriptTimeline > updates interim text silently and announces only final or revised final segments 474ms
+   ✓ TranscriptTimeline > marks a revised final segment and announces its updated text politely 697ms
+   ✓ TranscriptTimeline > shows only confidence values explicitly supplied by the mock transcript fixture 379ms
+ ✓ src/components/LiveVoiceCapturePanel.test.tsx (8 tests) 4208ms
+   ✓ LiveVoiceCapturePanel - real browser audio & permission path > covers permission denied: surfaces browser NotAllowedError without sending audio 754ms
+   ✓ LiveVoiceCapturePanel - real browser audio & permission path > covers permission granted, recording start/stop, local review, and upload transcription success 843ms
+   ✓ LiveVoiceCapturePanel - real browser audio & permission path > covers discard during recording: stops tracks and never transmits audio 384ms
+   ✓ LiveVoiceCapturePanel - real browser audio & permission path > covers discard from review state: erases local audio without uploading 521ms
+   ✓ LiveVoiceCapturePanel - real browser audio & permission path > covers transcription failure: reports server error and ensures no automatic retry is attempted 530ms
+   ✓ LiveVoiceCapturePanel - real browser audio & permission path > covers 20-second duration limit: stops recording automatically and prepares review 781ms
+ ✓ src/components/SessionControls.test.tsx (12 tests) 4847ms
+   ✓ SessionControls > shows text status and disables lifecycle actions when no session exists 793ms
+   ✓ SessionControls > allows capture retry for an active idle session and includes its timestamps 455ms
+   ✓ SessionControls > enables only the capture action valid for the actual capture state 349ms
+   ✓ SessionControls > announces capture start, pause, and resume once for each state transition 1732ms
+   ✓ SessionControls > runs the mock capture state machine with keyboard-operable controls 554ms
+ ✓ src/services/audioCaptureService.test.ts (9 tests) 81ms
+ ✓ src/components/ApprovalDecisionDialog.test.tsx (11 tests) 6479ms
+   ✓ ApprovalDecisionDialog > uses a modal focus loop and restores focus to its trigger on Escape 1753ms
+   ✓ ApprovalDecisionDialog > keeps focus inside the open dialog when another element receives focus 315ms
+   ✓ ApprovalDecisionDialog > moves focus to the result heading on Escape when the opener no longer exists 581ms
+   ✓ ApprovalDecisionDialog > sends the required rejected decision and displays the backend response without claiming safety 597ms
+   ✓ ApprovalDecisionDialog > submits approval, announces loading, and shows the backend response 786ms
+   ✓ ApprovalDecisionDialog > shows a safe backend error and does not offer a duplicate resubmission 373ms
+   ✓ ApprovalDecisionDialog > does not resubmit the same action if it is replayed with a new event ID 680ms
+   ✓ ApprovalDecisionDialog > does not show an old response after the pending approval changes 527ms
+   ✓ ApprovalDecisionDialog > reports a mismatched response as an error instead of accepting a stale decision 341ms
+   ✓ ApprovalDecisionDialog > guards double-clicks and repeated Enter presses on Approve with a single idempotent submission 355ms
+ ✓ src/api/contracts.test.ts (3 tests) 16ms
+ ✓ src/models/session.test.ts (5 tests) 21ms
+ ✓ src/services/sessionEventStreamService.test.ts (2 tests) 85ms
+ ✓ src/components/ContextSourcesPanel.test.tsx (3 tests) 1110ms
+   ✓ ContextSourcesPanel > lists source labels and types with accessible switch controls 668ms
+   ✓ ContextSourcesPanel > supports keyboard toggling and reports the explicit source state change 425ms
+ ✓ src/components/LiveRegionProvider.test.tsx (2 tests) 653ms
+   ✓ LiveRegionProvider > keeps one polite status region mounted and batches unique announcements 507ms
+ ✓ src/api/routeOverview.test.ts (6 tests) 24ms
+ ✓ src/fixtures/transcript.test.ts (2 tests) 19ms
+ ✓ src/services/mockCaptureService.test.ts (2 tests) 22ms
+ ✓ src/journeys/voiceCopilotJourney.test.tsx (10 tests) 23714ms
+   ✓ Voice Co-Pilot behavior-focused user journeys > covers typing and listening labels, transcript received, processing, plan ready, approval requested, and approve then completed 7813ms
+   ✓ Voice Co-Pilot behavior-focused user journeys > rejects without ever calling the execution spy and offers Start a new request recovery 2882ms
+   ✓ Voice Co-Pilot behavior-focused user journeys > covers timeout with retry, offline Check connection, and generic failure with Retry or Edit request 1839ms
+   ✓ Voice Co-Pilot behavior-focused user journeys > selects deterministic demo scenarios via visible control ("completion", "rejection", "timeout-recovery") with no backend URL or API keys 3391ms
+   ✓ Voice Co-Pilot behavior-focused user journeys > verifies rejection demo scenario completes with "Rejected. No action was taken." and zero execution calls 1324ms
+   ✓ Execution-spy behavior contracts across demo and live modes > runs demo mode with zero env vars, shows the persistent demo banner, and completes with exactly one execution 1352ms
+   ✓ Execution-spy behavior contracts across demo and live modes > rejects cleanly in demo mode with zero executions 1175ms
+   ✓ Execution-spy behavior contracts across demo and live modes > recovers from an approval timeout with one same-key retry and one execution 1699ms
+   ✓ Execution-spy behavior contracts across demo and live modes > guards double-clicking Approve so execution runs at most once 1168ms
+   ✓ Execution-spy behavior contracts across demo and live modes > shows live backend failures as role="alert" error states and never produces mock or success output 1065ms
+ ✓ src/App.test.tsx (46 tests) 39318ms
+   ✓ Week 1 app shell > does not commit a native scenario change emitted during Tab traversal 1789ms
+   ✓ Week 1 app shell > links an empty request error to the input and focuses the invalid field 4130ms
+   ✓ Week 1 app shell > submits a streamed live approval rejection through the typed client and shows its response 2049ms
+   ✓ Week 1 app shell > keeps navigation controls in a predictable keyboard tab order 581ms
+   ✓ Week 1 app shell > lets keyboard users create and start a mock session 2045ms
+   ✓ Week 1 app shell > runs the capture flow without microphone access or network requests 1023ms
+   ✓ Week 1 app shell > visits every enabled tab stop, activates the context switch with Space, and leaves the final stop 657ms
+   ✓ Week 1 app shell > shows demo mode and starts a session 603ms
+   ✓ Week 1 app shell > announces meaningful stream status changes with matching status icons 1246ms
+   ✓ Week 1 app shell > shows permanent stream failure and reconnects with subscription cleanup 555ms
+   ✓ Week 1 app shell > keeps screen context off through session start until the user explicitly enables it 863ms
+   ✓ Week 1 app shell > ends a session immediately and disables invalid actions 669ms
+   ✓ Week 1 app shell > shows transcript events only for active or ended sessions 1267ms
+   ✓ Week 1 app shell > shows demo stream mode and renders its streamed workflow progress 2650ms
+   ✓ Week 1 app shell > registers a newly created demo-stream session before loading it 557ms
+   ✓ Week 1 app shell > streams interim transcript updates into one segment and finalizes it through the unified demo scenario flow 818ms
+   ✓ Week 1 app shell > shows mock client errors with an accessible retry and no success-shaped data 398ms
+   ✓ Week 1 app shell > recovers from a transient API error with keyboard activation 418ms
+   ✓ Week 1 app shell > retries a failed request from the keyboard and restores the active session 829ms
+   ✓ Week 1 app shell > preserves the displayed transcript when a later session request fails 373ms
+   ✓ Week 1 app shell > shows simulated network offline state and restores online readiness uniformly 311ms
+   ✓ Week 1 app shell > transitions offline and online identically across browser network changes 575ms
+   ✓ Week 1 app shell > keeps capture state intact while toggling offline and online 706ms
+   ✓ Week 1 app shell > shows an accessible loading state until the mock client resolves 711ms
+   ✓ Week 1 app shell > keeps API controls keyboard accessible on mobile and desktop 1122ms
+   ✓ Week 1 app shell > requests microphone only on explicit user action and uploads audio only after separate consent in live mode 703ms
+   ✓ Week 1 app shell > handles microphone permission rejection gracefully without transmitting audio in live mode 594ms
+   ✓ Week 1 app shell > handles transcription failure in live mode without retrying 465ms
+   ✓ Week 1 app shell > shows Listening… only after explicit microphone start and Typing for text input without auto-recording audio 927ms
+   ✓ Week 1 app shell > shows Plan ready with existing plan steps and Approval requested with contract fields from runPipeline 644ms
+   ✓ Week 1 app shell > keeps approval separate from execution: shows Awaiting approval, then Executing… and Action completed 661ms
+   ✓ Week 1 app shell > shows Rejected. No action was taken. and Start a new request recovery without calling execution on Reject 708ms
+   ✓ Week 1 app shell > shows distinct timeout, offline/network, and processing failure states with recovery actions and never fabricates success data 1047ms
+   ✓ Week 1 app shell > shows persistent accessible demo banner on workspace, approval preview, and results, and hides it in live mode in favor of LIVE indicator 1255ms
+   ✓ Week 1 app shell > offers explicit live retry and demo-switch actions after connection refusal 514ms
+   ✓ Week 1 app shell > reports real live backend network, timeout, and HTTP errors with role="alert" and never produces mock or success results 762ms
+   ✓ Week 1 app shell > makes timeout retry explicit: never auto-retries silently, disables Retry while in flight, and shows "Retrying…" status text 1501ms
+   ✓ Week 1 app shell > reuses one approval idempotency key after timeout and executes only once 1606ms
+
+ Test Files  19 passed | 1 skipped (20)
+      Tests  193 passed | 5 skipped (198)
+   Start at  10:58:18
+   Duration  48.41s (transform 6.50s, setup 22.49s, collect 19.57s, tests 86.94s, environment 84.07s, prepare 9.81s)
+
+Result: PASS (exit code 0)
+
+===== Production build =====
+Command: npm run build
+
+> academia-ai-voice-copilot@0.1.0 build
+> tsc -b && vite build
+
+vite v5.4.21 building for production...
+transforming...
+✓ 1604 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.60 kB │ gzip:  0.37 kB
+dist/assets/index-DDKbbXpV.css   44.71 kB │ gzip:  9.70 kB
+dist/assets/index-CFPByiHA.js   296.85 kB │ gzip: 85.24 kB
+✓ built in 4.07s
+Result: PASS (exit code 0)
+
+===== Full end-to-end suite in demo mode =====
+Command: npm run test:e2e
+
+> academia-ai-voice-copilot@0.1.0 test:e2e
+> playwright test
+
+[WebServer] (node:12660) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (node:27888) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (node:29084) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 22 tests using 1 worker
+
+(node:1568) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ok  1 e2e\accessibility.spec.ts:146:1 › passes axe on each normal journey stage (14.1s)
+  ok  2 e2e\accessibility.spec.ts:178:1 › passes axe on the rejected journey stage (5.0s)
+  ok  3 e2e\accessibility.spec.ts:195:1 › passes axe on the failed journey stage (4.8s)
+  ok  4 e2e\keyboard-journeys.spec.ts:72:1 › skip link and screen-context switch have visible keyboard focus (3.3s)
+  ok  5 e2e\keyboard-journeys.spec.ts:135:1 › Tab leaves the selected demo scenario unchanged and advances focus (1.3s)
+  ok  6 e2e\keyboard-journeys.spec.ts:150:1 › completes the normal journey using keyboard controls only (4.7s)
+  ok  7 e2e\keyboard-journeys.spec.ts:171:1 › rejects a request using keyboard controls only (4.3s)
+  ok  8 e2e\keyboard-journeys.spec.ts:195:1 › recovers from timeout using keyboard controls only (4.7s)
+  ok  9 e2e\keyboard-journeys.spec.ts:231:1 › keeps status and risk contrast, and supports forced colors and reduced motion (3.5s)
+  ok 10 e2e\keyboard-responsive-journeys.spec.ts:146:3 › completes the normal journey by keyboard at 375px (5.0s)
+  ok 11 e2e\keyboard-responsive-journeys.spec.ts:178:3 › rejects the request by keyboard at 375px (5.6s)
+  ok 12 e2e\keyboard-responsive-journeys.spec.ts:205:3 › recovers from timeout by keyboard at 375px (5.6s)
+  ok 13 e2e\keyboard-responsive-journeys.spec.ts:146:3 › completes the normal journey by keyboard at 1280px (5.9s)
+  ok 14 e2e\keyboard-responsive-journeys.spec.ts:178:3 › rejects the request by keyboard at 1280px (7.5s)
+  ok 15 e2e\keyboard-responsive-journeys.spec.ts:205:3 › recovers from timeout by keyboard at 1280px (7.9s)
+  ok 16 e2e\normal-flow.spec.ts:3:1 › completes a normal simulated request after explicit approval (4.3s)
+  ok 17 e2e\normal-flow.spec.ts:88:1 › reports trace unavailable and does not complete when the trace endpoint returns 404 (3.3s)
+  ok 18 e2e\rejected-approval.spec.ts:3:1 › rejects a request without executing it and offers a new request (4.8s)
+  ok 19 e2e\timeout-recovery.spec.ts:3:1 › recovers from an approval timeout with one same-key execution (5.4s)
+  ok 20 e2e\w6-flow.spec.ts:3:1 › backend mock completes the W6 stream, approval preview, and privacy flow (12.3s)
+  ok 21 e2e\w6-flow.spec.ts:159:1 › keeps transcript and approval usable at narrow widths and 200% zoom (14.5s)
+  ok 22 e2e\w6-flow.spec.ts:307:1 › live backend failure shows explicit choices without presenting mock success (2.8s)
+
+  22 passed (2.4m)
+Result: PASS (exit code 0)
+
+
+===== REPEAT AFTER DOC FIXES =====
+Actual .env files: none
+Backend credentials: none (credential-like environment variables cleared)
+===== Clean install after doc fixes =====
+Command: npm ci
+npm warn deprecated whatwg-encoding@3.1.1: Use @exodus/bytes instead for a more spec-conformant and faster implementation
+npm warn deprecated eslint@9.39.5: This version is no longer supported. Please see https://eslint.org/version-support for other options.
+
+added 291 packages, and audited 292 packages in 33s
+
+69 packages are looking for funding
+  run `npm fund` for details
+
+15 vulnerabilities (10 moderate, 2 high, 3 critical)
+
+To address issues that do not require attention, run:
+  npm audit fix
+
+To address all issues (including breaking changes), run:
+  npm audit fix --force
+
+Run `npm audit` for details.
+npm warn install-scripts 1 package has install scripts not yet covered by allowScripts:
+npm warn install-scripts   esbuild@0.21.5 (postinstall: node install.js)
+npm warn install-scripts
+npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.
+Result: PASS (exit code 0)
+
+===== Unit tests after doc fixes =====
+Command: npm test -- --run
+
+> academia-ai-voice-copilot@0.1.0 test
+> vitest run --run
+
+
+ RUN  v2.1.9 C:/Users/Shivani/AppData/Local/Temp/acd_voicebot-week4-clean-clone-d36d860cd2ea4058a1efee4ef0cb0041
+
+ ✓ src/stores/transcriptStore.test.ts (13 tests) 45ms
+ ✓ src/services/sessionService.test.ts (8 tests) 83ms
+ ↓ src/api/liveBackend.integration.test.ts (5 tests | 5 skipped)
+ ✓ src/api/client.test.ts (34 tests) 1281ms
+   ✓ API clients > repeats completion, rejection, and timeout-recovery with fixed IDs and fixed event order 400ms
+ ✓ src/components/WorkflowProgress.test.tsx (6 tests) 1871ms
+   ✓ WorkflowProgress > shows each workflow step once and updates its latest streamed status 833ms
+   ✓ WorkflowProgress > renders execution as a separate step with Executing…, Action completed, and Failed statuses 423ms
+ ✓ src/components/TranscriptTimeline.test.tsx (11 tests) 3212ms
+   ✓ TranscriptTimeline > sorts events by timestamp and id without mutating its input 749ms
+   ✓ TranscriptTimeline > updates interim text silently and announces only final or revised final segments 478ms
+   ✓ TranscriptTimeline > marks a revised final segment and announces its updated text politely 715ms
+ ✓ src/components/LiveVoiceCapturePanel.test.tsx (8 tests) 3849ms
+   ✓ LiveVoiceCapturePanel - real browser audio & permission path > covers permission denied: surfaces browser NotAllowedError without sending audio 904ms
+   ✓ LiveVoiceCapturePanel - real browser audio & permission path > covers permission granted, recording start/stop, local review, and upload transcription success 864ms
+   ✓ LiveVoiceCapturePanel - real browser audio & permission path > covers discard from review state: erases local audio without uploading 303ms
+   ✓ LiveVoiceCapturePanel - real browser audio & permission path > covers transcription failure: reports server error and ensures no automatic retry is attempted 516ms
+   ✓ LiveVoiceCapturePanel - real browser audio & permission path > covers 20-second duration limit: stops recording automatically and prepares review 689ms
+ ✓ src/components/SessionControls.test.tsx (12 tests) 4592ms
+   ✓ SessionControls > shows text status and disables lifecycle actions when no session exists 737ms
+   ✓ SessionControls > allows capture retry for an active idle session and includes its timestamps 504ms
+   ✓ SessionControls > announces capture start, pause, and resume once for each state transition 1530ms
+   ✓ SessionControls > runs the mock capture state machine with keyboard-operable controls 643ms
+ ✓ src/services/audioCaptureService.test.ts (9 tests) 81ms
+ ✓ src/components/ApprovalDecisionDialog.test.tsx (11 tests) 6367ms
+   ✓ ApprovalDecisionDialog > uses a modal focus loop and restores focus to its trigger on Escape 1793ms
+   ✓ ApprovalDecisionDialog > keeps focus inside the open dialog when another element receives focus 350ms
+   ✓ ApprovalDecisionDialog > moves focus to the result heading on Escape when the opener no longer exists 461ms
+   ✓ ApprovalDecisionDialog > sends the required rejected decision and displays the backend response without claiming safety 704ms
+   ✓ ApprovalDecisionDialog > submits approval, announces loading, and shows the backend response 636ms
+   ✓ ApprovalDecisionDialog > shows a safe backend error and does not offer a duplicate resubmission 436ms
+   ✓ ApprovalDecisionDialog > does not resubmit the same action if it is replayed with a new event ID 634ms
+   ✓ ApprovalDecisionDialog > does not show an old response after the pending approval changes 462ms
+   ✓ ApprovalDecisionDialog > reports a mismatched response as an error instead of accepting a stale decision 359ms
+   ✓ ApprovalDecisionDialog > guards double-clicks and repeated Enter presses on Approve with a single idempotent submission 367ms
+ ✓ src/api/contracts.test.ts (3 tests) 28ms
+ ✓ src/models/session.test.ts (5 tests) 28ms
+ ✓ src/services/sessionEventStreamService.test.ts (2 tests) 84ms
+ ✓ src/components/ContextSourcesPanel.test.tsx (3 tests) 1056ms
+   ✓ ContextSourcesPanel > lists source labels and types with accessible switch controls 629ms
+   ✓ ContextSourcesPanel > supports keyboard toggling and reports the explicit source state change 408ms
+ ✓ src/api/routeOverview.test.ts (6 tests) 21ms
+ ✓ src/components/LiveRegionProvider.test.tsx (2 tests) 721ms
+   ✓ LiveRegionProvider > keeps one polite status region mounted and batches unique announcements 529ms
+ ✓ src/fixtures/transcript.test.ts (2 tests) 17ms
+ ✓ src/services/mockCaptureService.test.ts (2 tests) 17ms
+ ✓ src/journeys/voiceCopilotJourney.test.tsx (10 tests) 24110ms
+   ✓ Voice Co-Pilot behavior-focused user journeys > covers typing and listening labels, transcript received, processing, plan ready, approval requested, and approve then completed 7491ms
+   ✓ Voice Co-Pilot behavior-focused user journeys > rejects without ever calling the execution spy and offers Start a new request recovery 2882ms
+   ✓ Voice Co-Pilot behavior-focused user journeys > covers timeout with retry, offline Check connection, and generic failure with Retry or Edit request 2051ms
+   ✓ Voice Co-Pilot behavior-focused user journeys > selects deterministic demo scenarios via visible control ("completion", "rejection", "timeout-recovery") with no backend URL or API keys 3497ms
+   ✓ Voice Co-Pilot behavior-focused user journeys > verifies rejection demo scenario completes with "Rejected. No action was taken." and zero execution calls 1309ms
+   ✓ Execution-spy behavior contracts across demo and live modes > runs demo mode with zero env vars, shows the persistent demo banner, and completes with exactly one execution 1423ms
+   ✓ Execution-spy behavior contracts across demo and live modes > rejects cleanly in demo mode with zero executions 1238ms
+   ✓ Execution-spy behavior contracts across demo and live modes > recovers from an approval timeout with one same-key retry and one execution 1788ms
+   ✓ Execution-spy behavior contracts across demo and live modes > guards double-clicking Approve so execution runs at most once 1207ms
+   ✓ Execution-spy behavior contracts across demo and live modes > shows live backend failures as role="alert" error states and never produces mock or success output 1219ms
+ ✓ src/App.test.tsx (46 tests) 40806ms
+   ✓ Week 1 app shell > does not commit a native scenario change emitted during Tab traversal 1551ms
+   ✓ Week 1 app shell > links an empty request error to the input and focuses the invalid field 4255ms
+   ✓ Week 1 app shell > submits a streamed live approval rejection through the typed client and shows its response 2018ms
+   ✓ Week 1 app shell > keeps navigation controls in a predictable keyboard tab order 503ms
+   ✓ Week 1 app shell > lets keyboard users create and start a mock session 2144ms
+   ✓ Week 1 app shell > runs the capture flow without microphone access or network requests 1098ms
+   ✓ Week 1 app shell > visits every enabled tab stop, activates the context switch with Space, and leaves the final stop 800ms
+   ✓ Week 1 app shell > shows demo mode and starts a session 663ms
+   ✓ Week 1 app shell > announces meaningful stream status changes with matching status icons 1222ms
+   ✓ Week 1 app shell > shows permanent stream failure and reconnects with subscription cleanup 601ms
+   ✓ Week 1 app shell > keeps screen context off through session start until the user explicitly enables it 817ms
+   ✓ Week 1 app shell > ends a session immediately and disables invalid actions 683ms
+   ✓ Week 1 app shell > shows transcript events only for active or ended sessions 1316ms
+   ✓ Week 1 app shell > shows demo stream mode and renders its streamed workflow progress 2646ms
+   ✓ Week 1 app shell > registers a newly created demo-stream session before loading it 584ms
+   ✓ Week 1 app shell > streams interim transcript updates into one segment and finalizes it through the unified demo scenario flow 796ms
+   ✓ Week 1 app shell > shows mock client errors with an accessible retry and no success-shaped data 462ms
+   ✓ Week 1 app shell > recovers from a transient API error with keyboard activation 424ms
+   ✓ Week 1 app shell > retries a failed request from the keyboard and restores the active session 880ms
+   ✓ Week 1 app shell > preserves the displayed transcript when a later session request fails 446ms
+   ✓ Week 1 app shell > shows simulated network offline state and restores online readiness uniformly 304ms
+   ✓ Week 1 app shell > transitions offline and online identically across browser network changes 613ms
+   ✓ Week 1 app shell > keeps capture state intact while toggling offline and online 779ms
+   ✓ Week 1 app shell > shows an accessible loading state until the mock client resolves 751ms
+   ✓ Week 1 app shell > keeps API controls keyboard accessible on mobile and desktop 1182ms
+   ✓ Week 1 app shell > requests microphone only on explicit user action and uploads audio only after separate consent in live mode 776ms
+   ✓ Week 1 app shell > handles microphone permission rejection gracefully without transmitting audio in live mode 590ms
+   ✓ Week 1 app shell > handles transcription failure in live mode without retrying 528ms
+   ✓ Week 1 app shell > shows Listening… only after explicit microphone start and Typing for text input without auto-recording audio 1132ms
+   ✓ Week 1 app shell > shows Plan ready with existing plan steps and Approval requested with contract fields from runPipeline 713ms
+   ✓ Week 1 app shell > keeps approval separate from execution: shows Awaiting approval, then Executing… and Action completed 654ms
+   ✓ Week 1 app shell > shows Rejected. No action was taken. and Start a new request recovery without calling execution on Reject 718ms
+   ✓ Week 1 app shell > shows distinct timeout, offline/network, and processing failure states with recovery actions and never fabricates success data 1170ms
+   ✓ Week 1 app shell > shows persistent accessible demo banner on workspace, approval preview, and results, and hides it in live mode in favor of LIVE indicator 1318ms
+   ✓ Week 1 app shell > offers explicit live retry and demo-switch actions after connection refusal 560ms
+   ✓ Week 1 app shell > reports real live backend network, timeout, and HTTP errors with role="alert" and never produces mock or success results 773ms
+   ✓ Week 1 app shell > makes timeout retry explicit: never auto-retries silently, disables Retry while in flight, and shows "Retrying…" status text 1665ms
+   ✓ Week 1 app shell > reuses one approval idempotency key after timeout and executes only once 1644ms
+
+ Test Files  19 passed | 1 skipped (20)
+      Tests  193 passed | 5 skipped (198)
+   Start at  11:04:50
+   Duration  51.11s (transform 6.24s, setup 22.16s, collect 19.72s, tests 88.27s, environment 83.73s, prepare 13.76s)
+
+Result: PASS (exit code 0)
+
+===== Production build after doc fixes =====
+Command: npm run build
+
+> academia-ai-voice-copilot@0.1.0 build
+> tsc -b && vite build
+
+vite v5.4.21 building for production...
+transforming...
+✓ 1604 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.60 kB │ gzip:  0.37 kB
+dist/assets/index-DDKbbXpV.css   44.71 kB │ gzip:  9.70 kB
+dist/assets/index-CFPByiHA.js   296.85 kB │ gzip: 85.24 kB
+✓ built in 4.29s
+Result: PASS (exit code 0)
+
+===== Full end-to-end suite in demo mode after doc fixes =====
+Command: npm run test:e2e
+
+> academia-ai-voice-copilot@0.1.0 test:e2e
+> playwright test
+
+[WebServer] (node:5156) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (node:25904) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (node:4424) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 22 tests using 1 worker
+
+(node:21236) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ok  1 e2e\accessibility.spec.ts:146:1 › passes axe on each normal journey stage (13.6s)
+  ok  2 e2e\accessibility.spec.ts:178:1 › passes axe on the rejected journey stage (4.8s)
+  ok  3 e2e\accessibility.spec.ts:195:1 › passes axe on the failed journey stage (4.9s)
+  ok  4 e2e\keyboard-journeys.spec.ts:72:1 › skip link and screen-context switch have visible keyboard focus (3.3s)
+  ok  5 e2e\keyboard-journeys.spec.ts:135:1 › Tab leaves the selected demo scenario unchanged and advances focus (1.5s)
+  ok  6 e2e\keyboard-journeys.spec.ts:150:1 › completes the normal journey using keyboard controls only (4.8s)
+  ok  7 e2e\keyboard-journeys.spec.ts:171:1 › rejects a request using keyboard controls only (4.3s)
+  ok  8 e2e\keyboard-journeys.spec.ts:195:1 › recovers from timeout using keyboard controls only (4.4s)
+  ok  9 e2e\keyboard-journeys.spec.ts:231:1 › keeps status and risk contrast, and supports forced colors and reduced motion (3.4s)
+  ok 10 e2e\keyboard-responsive-journeys.spec.ts:146:3 › completes the normal journey by keyboard at 375px (5.0s)
+  ok 11 e2e\keyboard-responsive-journeys.spec.ts:178:3 › rejects the request by keyboard at 375px (4.8s)
+  ok 12 e2e\keyboard-responsive-journeys.spec.ts:205:3 › recovers from timeout by keyboard at 375px (5.5s)
+  ok 13 e2e\keyboard-responsive-journeys.spec.ts:146:3 › completes the normal journey by keyboard at 1280px (5.7s)
+  ok 14 e2e\keyboard-responsive-journeys.spec.ts:178:3 › rejects the request by keyboard at 1280px (5.7s)
+  ok 15 e2e\keyboard-responsive-journeys.spec.ts:205:3 › recovers from timeout by keyboard at 1280px (6.4s)
+  ok 16 e2e\normal-flow.spec.ts:3:1 › completes a normal simulated request after explicit approval (4.4s)
+  ok 17 e2e\normal-flow.spec.ts:88:1 › reports trace unavailable and does not complete when the trace endpoint returns 404 (2.7s)
+  ok 18 e2e\rejected-approval.spec.ts:3:1 › rejects a request without executing it and offers a new request (4.2s)
+  ok 19 e2e\timeout-recovery.spec.ts:3:1 › recovers from an approval timeout with one same-key execution (4.8s)
+  ok 20 e2e\w6-flow.spec.ts:3:1 › backend mock completes the W6 stream, approval preview, and privacy flow (10.7s)
+  ok 21 e2e\w6-flow.spec.ts:159:1 › keeps transcript and approval usable at narrow widths and 200% zoom (11.9s)
+  ok 22 e2e\w6-flow.spec.ts:307:1 › live backend failure shows explicit choices without presenting mock success (2.3s)
+
+  22 passed (2.2m)
+Result: PASS (exit code 0)
+
+VERIFICATION RESULT AFTER DOC FIXES: ALL FOUR COMMANDS PASSED
+
+Documentation findings and corrections:
+- Initial README had only a project title and troubleshooting link; it lacked clean-clone setup/check commands and a demo-walkthrough link.
+- Initial demo walkthrough documented npm ci and npm run test:e2e but did not include npm test -- --run or npm run build in its clean-clone verification steps.
+- README now documents npm ci, demo-mode environment settings, unit tests, production build, E2E, optional Chromium installation, and links to the walkthrough.
+- docs/demo-walkthrough.md now includes the unit-test, build, and E2E verification commands.
+
+Final repeat after documentation corrections (all exit code 0):
+- npm ci: PASS; npm audit reported 15 findings (10 moderate, 2 high, 3 critical).
+- npm test -- --run: PASS; 193 passed, 5 opt-in live-backend tests skipped.
+- npm run build: PASS.
+- npm run test:e2e: PASS; 22 passed in demo mode.
+
+Environment and cleanup:
+- No actual .env file was present in the clone. The tracked .env.example template contained no credential-like values.
+- Demo mode was explicitly set with VITE_API_CLIENT_MODE=demo and VITE_API_BASE_URL empty; credential-like environment variables were cleared for the runs.
+- Temporary clone was removed after verification.
