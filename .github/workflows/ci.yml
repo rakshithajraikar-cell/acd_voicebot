@@ -1,0 +1,144 @@
+name: CI (Frontend & Backend)
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      VITE_API_CLIENT_MODE: demo
+      VITE_API_BASE_URL: ''
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test -- --run
+
+      - name: Production build
+        run: npm run build
+
+      - name: End-to-end tests
+        run: npm run test:e2e
+
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Backend Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run Automated Backend Test Suite (Weeks 1-4)
+        run: |
+          python -m pytest
+
+      - name: Verify Backend Health, Readiness & OpenAPI Probes
+        run: |
+          python -c "
+          import subprocess, time, urllib.request, json, sys
+          proc = subprocess.Popen([sys.executable, 'run.py'])
+          try:
+              for _ in range(20):
+                  try:
+                      with urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2) as r:
+                          assert r.status == 200
+                          body = json.loads(r.read().decode())
+                          assert body['status'] == 'ok'
+                          break
+                  except Exception:
+                      time.sleep(0.5)
+              else:
+                  raise RuntimeError('Server did not become healthy in time')
+              with urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=2) as r:
+                  assert r.status == 200
+                  assert json.loads(r.read().decode())['ready'] is True
+              with urllib.request.urlopen('http://127.0.0.1:8000/openapi.json', timeout=2) as r:
+                  assert r.status == 200
+                  assert len(json.loads(r.read().decode())['paths']) > 0
+              print('CI health, readiness, and OpenAPI verification passed!')
+          finally:
+              proc.terminate()
+              proc.wait(timeout=5)
+          "
+
+  live-backend-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DEMO_MODE: 'true'
+      MOCK_MODE: 'true'
+      LLM_PROVIDER: mock
+      STT_PROVIDER: mock
+      HOST: 127.0.0.1
+      PORT: '8000'
+      VITE_API_BASE_URL: http://127.0.0.1:8000
+      NOTES_DIR: ${{ runner.temp }}/voice-copilot-integration-notes
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          npm ci
+
+      - name: Run live-client journeys against the backend demo adapter
+        run: |
+          mkdir -p "$NOTES_DIR"
+          python run.py > "$RUNNER_TEMP/acd_voicebot-backend.log" 2>&1 &
+          backend_pid=$!
+          trap 'kill "$backend_pid" 2>/dev/null || true; wait "$backend_pid" 2>/dev/null || true' EXIT
+
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:8000/api/v1/health > "$RUNNER_TEMP/backend-health.json"; then
+              break
+            fi
+            sleep 1
+          done
+          python -c 'import json,sys; health=json.load(open(sys.argv[1], encoding="utf-8")); assert health["status"] == "ok" and health["mock_mode"] is True' "$RUNNER_TEMP/backend-health.json"
+
+          npm run test:integration

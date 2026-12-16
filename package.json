@@ -1,0 +1,86 @@
+{
+  "name": "academia-ai-voice-copilot",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "main": "desktop/main.cjs",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "build:desktop:ui": "node desktop/build_frontend.cjs",
+    "desktop:backend": "python desktop/package_backend.py",
+    "desktop:dev": "npm run build:desktop:ui && electron .",
+    "desktop:dist": "npm run build:desktop:ui && npm run desktop:backend && electron-builder --win nsis",
+    "test:desktop": "node --test desktop/runtime.test.cjs",
+    "test:desktop:installed": "node desktop/smoke-test.cjs",
+    "preview": "vite preview",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test:e2e": "playwright test",
+    "test:e2e:evidence": "playwright test e2e/normal-flow.spec.ts e2e/rejected-approval.spec.ts e2e/timeout-recovery.spec.ts",
+    "test:integration": "node -e \"const{spawnSync}=require('node:child_process');const r=spawnSync(process.execPath,['node_modules/vitest/vitest.mjs','run','src/api/liveBackend.integration.test.ts'],{stdio:'inherit',env:{...process.env,LIVE_BACKEND:'1'}});process.exit(r.status??1)\"",
+    "test:smoke": "node -e \"const{spawnSync}=require('node:child_process');const r=spawnSync(process.execPath,['node_modules/vitest/vitest.mjs','run','src/api/liveBackend.integration.test.ts','-t','smoke test'],{stdio:'inherit',env:{...process.env,LIVE_BACKEND:'1'}});process.exit(r.status??1)\"",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "build": {
+    "appId": "com.academia.voicecopilot",
+    "productName": "Academia Voice Co-Pilot",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "desktop/main.cjs",
+      "desktop/runtime.cjs",
+      "desktop/preload.cjs",
+      "desktop/assets/app.ico"
+    ],
+    "extraResources": [
+      {
+        "from": "desktop/bin/backend",
+        "to": "backend"
+      }
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "desktop/assets/app.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  },
+  "dependencies": {
+    "lucide-react": "^0.468.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@eslint/js": "^9.17.0",
+    "@playwright/test": "^1.65.1",
+    "@testing-library/jest-dom": "^6.6.3",
+    "@testing-library/react": "^16.1.0",
+    "@testing-library/user-event": "^14.5.2",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "eslint": "^9.17.0",
+    "eslint-plugin-react-hooks": "^5.1.0",
+    "eslint-plugin-react-refresh": "^0.4.16",
+    "globals": "^15.14.0",
+    "jsdom": "^25.0.1",
+    "prettier": "^3.4.2",
+    "typescript": "~5.6.2",
+    "typescript-eslint": "^8.19.1",
+    "vite": "^5.4.21",
+    "vitest": "^2.1.8"
+  }
+}
